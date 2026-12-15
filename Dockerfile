@@ -1,4 +1,4 @@
-FROM ghcr.io/roothide/theos:latest
+FROM cauan/theos:latest
 WORKDIR /src
 COPY . .
 RUN make package
