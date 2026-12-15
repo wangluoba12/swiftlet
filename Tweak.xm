@@ -26,6 +26,7 @@ static NSUserDefaults *SWDefaults(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         d = [[NSUserDefaults alloc] initWithSuiteName:kSuite] ?: [NSUserDefaults standardUserDefaults];
+        [d registerDefaults:@{kOn:@YES, kAuto:@YES, kMode:@0, kDelay:@0.0}];
     });
     return d;
 }
@@ -239,11 +240,12 @@ static void SWPerform(id wrap){
 }
 
 - (void)onToggle:(UISwitch *)sw {
-    [SWDefaults() setObject:@(sw.on) forKey:kOn];
+    [SWDefaults() setBool:sw.on forKey:kOn];
+    [SWDefaults() setBool:sw.on forKey:kAuto];
     [SWDefaults() synchronize];
 }
 - (void)modeToggle:(UISwitch *)sw {
-    [SWDefaults() setObject:@(sw.on ? 1 : 0) forKey:kMode];
+    [SWDefaults() setInteger:(sw.on ? 1 : 0) forKey:kMode];
     [SWDefaults() synchronize];
 }
 
