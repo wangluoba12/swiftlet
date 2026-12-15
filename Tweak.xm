@@ -275,7 +275,7 @@ static void SWInstallEntryIfPossible(UIViewController *vc, UITableView *tv) {
 %hook WCMainSettingsViewController
 - (void)viewDidLoad {
     %orig;
-    UIViewController *me = self;
+    id me = self;
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
     btn.frame = CGRectMake(0, 0, 80, 40);
@@ -288,7 +288,7 @@ static void SWInstallEntryIfPossible(UIViewController *vc, UITableView *tv) {
 - (void)swiftlet_open {
     SWSettingsController *vc = [[SWSettingsController alloc] init];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    UIViewController *me = self;
+    id me = self;
     [me presentViewController:nav animated:YES completion:nil];
 }
 %end
