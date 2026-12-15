@@ -157,16 +157,44 @@ static BOOL SWIsTargetMessage(id wrap){
 // OnOpenRedEnvelopes, but it does have OnOpenRedEnvelopesRequest:Error: (a
 // network callback). Real open entry points live on WCRedEnvelopesLogicMgr /
 // WCRedEnvelopesControlMgr. Log what the instance actually exposes.
+static SEL SWOpenSel(void) { return NSSelectorFromString(@"OnOpenRedEnvelopes"); }
+
+static void SWProbeObject(id obj, int depth) {
+    if (!obj || depth > 2) return;
+    Class cls = object_getClass(obj);
+    if (class_respondsToSelector(cls, SWOpenSel())) {
+        SWLog(@"FOUND OnOpenRedEnvelopes on %@ (depth %d)", NSStringFromClass(cls), depth);
+        SWCall0(obj, @"OnOpenRedEnvelopes");
+        return;
+    }
+    // dump ivars and recurse into object values
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList(cls, &count);
+    for (unsigned int i = 0; i < count && i < 24; i++) {
+        Ivar iv = ivars[i];
+        const char *type = ivar_getTypeEncoding(iv);
+        if (!type || type[0] != '@') continue;
+        id v = nil;
+        @try { v = [obj valueForKey:[NSString stringWithUTF8String:ivar_getName(iv)]]; } @catch (NSException *e) { v = nil; }
+        if (!v) continue;
+        SWLog(@"  ivar %s = %@", ivar_getName(iv), NSStringFromClass([v class]));
+        if (class_respondsToSelector(object_getClass(v), SWOpenSel())) {
+            SWLog(@"FOUND OnOpenRedEnvelopes via ivar %s -> %@", ivar_getName(iv), NSStringFromClass([v class]));
+            SWCall0(v, @"OnOpenRedEnvelopes");
+            free(ivars);
+            return;
+        }
+        if ([v isKindOfClass:NSObject.class]) SWProbeObject(v, depth + 1);
+    }
+    if (ivars) free(ivars);
+}
+
 static void SWInspectLogic(id logic) {
     if (!logic) { SWLog(@"logic nil"); return; }
     SWLog(@"logic %@", NSStringFromClass([logic class]));
-    NSArray *cands = @[@"OnOpenRedEnvelopes", @"OnOpenRedEnvelopesRequest:Error:",
-                       @"OnContinueOpenRedEnvelopesRequest:", @"startLogic",
-                       @"setRedEnvelopesDetailView:"];
-    for (NSString *sel in cands) {
-        SWLog(@"  %@ => %d", sel, SWHas(logic, sel));
-    }
+    SWProbeObject(logic, 0);
 }
+
 
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
