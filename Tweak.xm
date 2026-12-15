@@ -81,8 +81,24 @@ void SWLog(NSString *fmt, ...) {
 
 #pragma mark - runtime helpers (no private headers required)
 
+static id SWCall0(id obj, NSString *sel){
+    SEL s=NSSelectorFromString(sel);
+    if(!obj || ![obj respondsToSelector:s]) return nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    return [obj performSelector:s];
+#pragma clang diagnostic pop
+}
+static BOOL SWHas(id obj, NSString *sel){ return obj && [obj respondsToSelector:NSSelectorFromString(sel)]; }
 
 // Find a singleton on a class using the common factory names.
+static id SWSingleton(NSString *className){
+    Class c=NSClassFromString(className);
+    if(!c) return nil;
+    NSArray *names=@[@"sharedManager",@"sharedInstance",@"shareInstance",@"sharedLogicMgr",@"shareLogicMgr",@"sharedWCRedEnvelopesLogicMgr"];
+    for(NSString *n in names){ id o=SWCall0(c,n); if(o) return o; }
+    return nil;
+}
 
 #pragma mark - message detection
 
@@ -151,63 +167,26 @@ static void SWPerform(id wrap){
     if(SWHitAny(sender, swStr(kSenderKW))) return;
 
     void (^fire)(void) = ^{
-        // Dump all message fields we need to build the request.
-        id payItem = nil;
-        @try { payItem = [wrap valueForKey:@"m_oWCPayInfoItem"]; } @catch (NSException *e) {}
-        SWLog(@"msgType=%@ payItem=%@",
-              [wrap respondsToSelector:NSSelectorFromString(@"m_uiMessageType")] ? [wrap valueForKey:@"m_uiMessageType"] : @"?",
-              payItem ? NSStringFromClass([payItem class]) : @"nil");
-        NSString *nativeUrl = nil, *payMsgId = nil;
-        @try {
-            nativeUrl = [payItem valueForKey:@"m_c2cNativeUrl"];
-            payMsgId  = [payItem valueForKey:@"m_nsPayMsgID"];
-        } @catch (NSException *e) {}
-        SWLog(@"nativeUrl=%@ payMsgId=%@", nativeUrl ? [nativeUrl substringToIndex:MIN(60,nativeUrl.length)] : @"nil", payMsgId ?: @"nil");
-
-        // Get the service center and the red-envelope controllers.
-        id center = nil;
-        @try {
-            Class MC = NSClassFromString(@"MMServiceCenter");
-            if ([MC respondsToSelector:NSSelectorFromString(@"defaultCenter")]) {
+        // PKC path: the open action lives on the delegate of WCRedEnvelopesReceiveHomeView.
+        // Also keep the manager attempt as a fallback.
+        id mgr=SWSingleton(@"WCRedEnvelopesLogicMgr");
+        if(!mgr){
+            id cm=SWSingleton(@"CMessageMgr");
+            if(SWHas(cm,@"getService:")){
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                center = [MC performSelector:NSSelectorFromString(@"defaultCenter")];
+                mgr=[cm performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(@"WCRedEnvelopesLogicMgr")];
 #pragma clang diagnostic pop
             }
-        } @catch (NSException *e) {}
-        SWLog(@"MMServiceCenter=%@", center ? NSStringFromClass([center class]) : @"nil");
-
-        NSArray *mgrNames = @[@"WCRedEnvelopesControlMgr", @"WCRedEnvelopesLogicMgr", @"WCPayControlMgr"];
-        for (NSString *mn in mgrNames) {
-            id svc = nil;
-            @try {
-                if ([center respondsToSelector:NSSelectorFromString(@"getService:")]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                    svc = [center performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(mn)];
-#pragma clang diagnostic pop
-                }
-            } @catch (NSException *e) {}
-            SWLog(@"service(%@)=%@", mn, svc ? NSStringFromClass([svc class]) : @"nil");
-            if ([mn isEqualToString:@"WCRedEnvelopesControlMgr"] && svc) {
-                SEL sel = NSSelectorFromString(@"startSystemMessageControlLogic:NativeUrl:messageWrap:");
-                SWLog(@"  responds startSystemMessageControlLogic=%d", (int)[svc respondsToSelector:sel]);
-                if ([svc respondsToSelector:sel] && nativeUrl) {
-                    SWLog(@"  CALLING startSystemMessageControlLogic:NativeUrl:messageWrap:");
-                    NSMethodSignature *sig = [svc methodSignatureForSelector:sel];
-                    if (sig) {
-                        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-                        [inv setSelector:sel];
-                        [inv setTarget:svc];
-                        id a1 = nil, a2 = nativeUrl, a3 = wrap;
-                        [inv setArgument:&a1 atIndex:2];
-                        [inv setArgument:&a2 atIndex:3];
-                        [inv setArgument:&a3 atIndex:4];
-                        [inv invoke];
-                        SWLog(@"  invocation done");
-                    }
-                }
+        }
+        if(mgr){
+            SWLog(@"manager: %@", NSStringFromClass([mgr class]));
+            if(SWHas(mgr,@"OnOpenRedEnvelopes")){
+                SWLog(@"calling manager OnOpenRedEnvelopes");
+                SWCall0(mgr,@"OnOpenRedEnvelopes");
             }
+        } else {
+            SWLog(@"manager not found (delegate path will fire)");
         }
     };
 
@@ -220,7 +199,6 @@ static void SWPerform(id wrap){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
-
 
 #pragma mark - debug log controller
 
