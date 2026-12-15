@@ -185,9 +185,6 @@ static void SWPerform(id wrap){
     return self;
 }
 
-- (void)dealloc {
-    NSLog(@"[swiftlet] settings dealloc");
-}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -273,24 +270,6 @@ static void SWPerform(id wrap){
 // between builds. Hooking viewDidLoad on the settings controller class found
 // through the most common names, then appending our own row.
 
-%hook NewSettingViewController
-- (void)reloadTableData {
-    %orig;
-    id me = self;
-    UINavigationItem *ni = [me respondsToSelector:@selector(navigationItem)] ? [me performSelector:@selector(navigationItem)] : nil;
-    if (ni && !ni.rightBarButtonItem) {
-        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-        [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
-        btn.frame = CGRectMake(0, 0, 80, 40);
-        [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
-        ni.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
-    }
-}
-- (void)swiftlet_open {
-    SWPresentSettings(self);
-}
-%end
-
 #pragma mark - presentation
 
 static void SWPresentSettings(id fromVC) {
@@ -309,6 +288,24 @@ static void SWPresentSettings(id fromVC) {
     while (cur.presentedViewController) cur = cur.presentedViewController;
     [cur presentViewController:nav animated:YES completion:nil];
 }
+
+%hook NewSettingViewController
+- (void)reloadTableData {
+    %orig;
+    id me = self;
+    UINavigationItem *ni = [me respondsToSelector:@selector(navigationItem)] ? [me performSelector:@selector(navigationItem)] : nil;
+    if (ni && !ni.rightBarButtonItem) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
+        btn.frame = CGRectMake(0, 0, 80, 40);
+        [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
+        ni.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
+    }
+}
+- (void)swiftlet_open {
+    SWPresentSettings(self);
+}
+%end
 
 #pragma mark - hooks
 
