@@ -434,14 +434,15 @@ static void SWPresentSettings(id fromVC) {
 %hook WCRedEnvelopesReceiveHomeView
 
 - (void)refreshViewWithData:(id)data {
-    %orig;
-    if (!swOn() || !swAuto()) return;
-    SWLog(@"refresh: self=%@", NSStringFromClass([self class]));
-    // Verified on-device: WCRedEnvelopesReceiveHomeView implements OnOpenRedEnvelopes.
-    if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
-        SWLog(@"calling self OnOpenRedEnvelopes");
-        SWCall0(self, @"OnOpenRedEnvelopes");
+    // PKC order: auto-open FIRST, then call the original implementation last.
+    if (swOn() && swAuto()) {
+        SWLog(@"refresh: self=%@ data=%@", NSStringFromClass([self class]), data ? NSStringFromClass([data class]) : @"nil");
+        if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
+            SWLog(@"calling self OnOpenRedEnvelopes (pre-orig)");
+            SWCall0(self, @"OnOpenRedEnvelopes");
+        }
     }
+    %orig;
 }
 
 %end
