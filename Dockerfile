@@ -10,6 +10,9 @@ RUN curl -L -o /tmp/sdk.tar.xz https://github.com/theos/sdks/releases/download/m
 RUN git clone --recursive --depth 1 https://github.com/theos/theos.git /opt/theos2 \
     && cp -r /opt/theos2/* /opt/theos/ 2>/dev/null || true
 RUN curl -L -o /usr/local/bin/dm.pl https://raw.githubusercontent.com/theos/dm.pl/master/dm.pl && chmod +x /usr/local/bin/dm.pl
+RUN curl -sL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /usr/local/bin/ldid || \
+    curl -sL https://github.com/theos/ldid/releases/latest/download/ldid_linux_x86_64 -o /usr/local/bin/ldid; \
+    chmod +x /usr/local/bin/ldid; ldid --version 2>&1 | head -2 || true
 ENV THEOS=/opt/theos
 WORKDIR /src
 COPY . .
