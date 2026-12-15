@@ -158,14 +158,8 @@ static void SWOpenFromDelegate(id delegateObj) {
     SWLog(@"delegate class=%@ respondsOnOpen=%d respondsReq=%d", NSStringFromClass([delegateObj class]),
           SWHas(delegateObj, @"OnOpenRedEnvelopes"),
           SWHas(delegateObj, @"OnOpenRedEnvelopesRequest:Error:"));
-    SEL reqSel = NSSelectorFromString(@"OnOpenRedEnvelopesRequest:Error:");
-    if ([delegateObj respondsToSelector:reqSel]) {
-        SWLog(@"calling OnOpenRedEnvelopesRequest:Error: with nil");
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [delegateObj performSelector:reqSel withObject:nil withObject:nil];
-#pragma clang diagnostic pop
-    } else if (SWHas(delegateObj, @"OnOpenRedEnvelopes")) {
+    if (SWHas(delegateObj, @"OnOpenRedEnvelopes")) {
+        SWLog(@"calling delegate OnOpenRedEnvelopes");
         SWCall0(delegateObj, @"OnOpenRedEnvelopes");
     }
 }
