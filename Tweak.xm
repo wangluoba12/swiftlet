@@ -206,6 +206,44 @@ static void SWPerform(id wrap){
     }
 }
 
+#pragma mark - debug log controller
+
+@interface SWDebugLogController : UIViewController
+@property (nonatomic, strong) UITextView *textView;
+@end
+
+@implementation SWDebugLogController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"调试日志";
+
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"复制" style:UIBarButtonItemStylePlain target:self action:@selector(copyLog)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+
+    self.textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.textView.editable = NO;
+    self.textView.font = [UIFont systemFontOfSize:12];
+    self.textView.backgroundColor = [UIColor whiteColor];
+    self.textView.text = SWLogText();
+    [self.view addSubview:self.textView];
+}
+
+- (void)close {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)copyLog {
+    UIPasteboard *pb = [UIPasteboard generalPasteboard];
+    pb.string = SWLogText();
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已复制" message:@"日志已复制到剪贴板" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - settings controller
 
 @interface SWSettingsController : UITableViewController
