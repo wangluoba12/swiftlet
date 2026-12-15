@@ -2,7 +2,9 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y clang lld libc++-dev libc++abi-dev make git curl perl python3 zip dpkg fakeroot libssl-dev libxml2-dev && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 https://github.com/theos/sdks.git /opt/sdks
-RUN git clone --depth 1 https://github.com/theos/theos.git /opt/theos
+RUN git clone --recursive --depth 1 https://github.com/theos/theos.git /opt/theos && \
+    curl -L -o /usr/local/bin/dm.pl https://raw.githubusercontent.com/theos/dm.pl/master/dm.pl && \
+    chmod +x /usr/local/bin/dm.pl && perl -c /usr/local/bin/dm.pl
 ENV THEOS=/opt/theos
 WORKDIR /src
 COPY . .
