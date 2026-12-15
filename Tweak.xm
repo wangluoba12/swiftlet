@@ -437,6 +437,13 @@ static void SWPresentSettings(id fromVC) {
     // PKC order: auto-open FIRST, then call the original implementation last.
     if (swOn() && swAuto()) {
         SWLog(@"refresh: self=%@ data=%@", NSStringFromClass([self class]), data ? NSStringFromClass([data class]) : @"nil");
+        // Dump the state dictionary (PKC reads an int flag from it before opening).
+        @try {
+            id base = [data valueForKey:@"m_structDicRedEnvelopesBaseInfo"];
+            SWLog(@"refresh: baseInfo=%@", base);
+            id detail = [data valueForKey:@"m_oWCRedEnvelopesDetailInfo"];
+            SWLog(@"refresh: detailInfo=%@", detail);
+        } @catch (NSException *e) { SWLog(@"refresh: dump ex %@", e); }
         if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
             SWLog(@"calling self OnOpenRedEnvelopes (pre-orig)");
             SWCall0(self, @"OnOpenRedEnvelopes");
