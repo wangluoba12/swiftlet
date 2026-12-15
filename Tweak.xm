@@ -437,6 +437,9 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (!swOn() || !swAuto()) return;
     SWLog(@"refresh: self=%@", NSStringFromClass([self class]));
+    SWLog(@"refresh: self responds OnOpenRedEnvelopes=%d, HomeViewOpenRedEnvelopes:=%d",
+          (int)[self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")],
+          (int)[self respondsToSelector:NSSelectorFromString(@"WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:")]);
     id d = nil;
     @try { d = [self valueForKey:@"m_delegate"]; } @catch (NSException *e) {}
     if (!d) { SWLog(@"refresh: m_delegate nil"); return; }
