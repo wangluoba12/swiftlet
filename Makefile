@@ -1,4 +1,4 @@
-TARGET := iphone:clang:14.5:10.0
+TARGET := iphone:clang:latest:10.0
 ARCHS := arm64
 include $(THEOS)/makefiles/common.mk
 

@@ -7,40 +7,22 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install build deps
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld dpkg git curl
-          # ldid 不在 Ubuntu 源，下载预编译二进制
-          curl -L -o /usr/local/bin/ldid https://github.com/rpetrich/ldid/raw/master/ldid_linux_x86_64 2>/dev/null || \
-          curl -L -o /usr/local/bin/ldid https://github.com/theos/ldid/releases/latest/download/ldid_linux_x86_64
-          chmod +x /usr/local/bin/ldid
-          ldid 2>&1 | head -2 || true
+          brew install ldid dpkg
 
-      - name: Install Theos + iOS SDK
+      - name: Install Theos
         run: |
           git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          # sdks 目录已存在（theos vendor），先删再克隆
-          rm -rf "$HOME/theos/sdks"
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
-          ls "$HOME/theos/sdks" | head
-          # Theos on Linux expects a bundled toolchain; link system clang there.
-          mkdir -p "$HOME/theos/toolchain/linux/iphone/bin"
-          ln -sf "$(which clang)" "$HOME/theos/toolchain/linux/iphone/bin/clang"
-          ln -sf "$(which clang++)" "$HOME/theos/toolchain/linux/iphone/bin/clang++"
-          # ld64 via lld: Theos passes -mllvm-emulation llvm etc; use ld64.lld
-          ln -sf "$(which ld.lld)" "$HOME/theos/toolchain/linux/iphone/bin/ld"
-          ls -l "$HOME/theos/toolchain/linux/iphone/bin"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
       - name: Build deb
         run: |
           export THEOS="$HOME/theos"
-          make clean || true
           make package
 
       - name: Upload deb
@@ -55,7 +37,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: |
-            build.log
-            .theos/**/*.log
+          path: .theos/packages/*.deb
           if-no-files-found: ignore
