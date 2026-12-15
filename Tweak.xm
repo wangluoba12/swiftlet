@@ -190,8 +190,11 @@ static void SWProbeObject(id obj, int depth) {
 }
 
 static void SWInspectLogic(id logic) {
+    static BOOL probed = NO;
+    if (probed) return;
     if (!logic) { SWLog(@"logic nil"); return; }
-    SWLog(@"logic %@", NSStringFromClass([logic class]));
+    probed = YES;
+    SWLog(@"logic %@ (probe once)", NSStringFromClass([logic class]));
     SWProbeObject(logic, 0);
 }
 
@@ -483,6 +486,23 @@ static void SWPresentSettings(id fromVC) {
 // The real receive logic controller: hook its entry points to capture the
 // instance, then trigger the open action on it.
 %hook WCRedEnvelopesReceiveControlLogic
+
+- (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
+    %orig;
+    SWLog(@"OnOpenRedEnvelopesRequest:%@ Error:%@", req ? NSStringFromClass([req class]) : @"nil", err ? NSStringFromClass([err class]) : @"nil");
+    // After the server answers, dismiss the detail card so the chat is usable again.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id vc = nil;
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        if (!win) win = [UIApplication sharedApplication].windows.firstObject;
+        UIViewController *top = win.rootViewController;
+        while (top.presentedViewController) top = top.presentedViewController;
+        if ([top respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
+            SWLog(@"dismissing top %@", NSStringFromClass([top class]));
+            [top dismissViewControllerAnimated:YES completion:nil];
+        }
+    });
+}
 
 - (void)startLogic {
     %orig;
