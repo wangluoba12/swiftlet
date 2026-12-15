@@ -210,10 +210,18 @@ static void SWPerform(id wrap){
                 SWLog(@"  responds startSystemMessageControlLogic=%d", (int)[svc respondsToSelector:sel]);
                 if ([svc respondsToSelector:sel] && nativeUrl) {
                     SWLog(@"  CALLING startSystemMessageControlLogic:NativeUrl:messageWrap:");
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                    [svc performSelector:sel withObject:nil withObject:nativeUrl withObject:wrap];
-#pragma clang diagnostic pop
+                    NSMethodSignature *sig = [svc methodSignatureForSelector:sel];
+                    if (sig) {
+                        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                        [inv setSelector:sel];
+                        [inv setTarget:svc];
+                        id a1 = nil, a2 = nativeUrl, a3 = wrap;
+                        [inv setArgument:&a1 atIndex:2];
+                        [inv setArgument:&a2 atIndex:3];
+                        [inv setArgument:&a3 atIndex:4];
+                        [inv invoke];
+                        SWLog(@"  invocation done");
+                    }
                 }
             }
         }
