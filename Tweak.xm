@@ -264,14 +264,6 @@ static void SWPerform(id wrap){
 // between builds. Hooking viewDidLoad on the settings controller class found
 // through the most common names, then appending our own row.
 
-static void SWInstallEntryIfPossible(UIViewController *vc, UITableView *tv) {
-    if (!vc || !tv) return;
-    // avoid duplicate rows
-    if (objc_getAssociatedObject(vc, "swiftlet.row")) return;
-    objc_setAssociatedObject(vc, "swiftlet.row", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // present our controller when a tap on a dedicated cell happens
-}
-
 %hook WCMainSettingsViewController
 - (void)viewDidLoad {
     %orig;
