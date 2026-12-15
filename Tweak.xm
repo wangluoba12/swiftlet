@@ -443,15 +443,60 @@ static void SWPresentSettings(id fromVC) {
 - (void)refreshViewWithData:(id)data {
     %orig;
     if (!swOn() || !swAuto()) return;
-    SWLog(@"refresh: self=%@", NSStringFromClass([self class]));
-    // Simply ask self for the open action; we saw this view class exists in the binary.
-    SWOpenFromDelegate(self);
-    // Also try the ivar that PKC seemed to touch.
     @try {
-        id v = [self valueForKey:@"delegate"];
-        if (v) SWLog(@"refresh: delegate -> %@", NSStringFromClass([v class]));
+        // Probe every plausible receiver we can reach from this view.
+        id d = [self valueForKey:@"delegate"];
+        SWLog(@"refresh: delegate=%@", d ? NSStringFromClass([d class]) : @"nil");
+        if (d) { SWOpenFromDelegate(d); return; }
+
+        // Some builds keep the logic controller on the view's ivars.
+        for (NSString *k in @[@"controlLogic", @"logicController", @"logic", @"controller", @"_delegate", @"redEnvelopesLogic"]) {
+            id v = [self valueForKey:k];
+            if (v) {
+                SWLog(@"refresh: key %@ -> %@", k, NSStringFromClass([v class]));
+                SWOpenFromDelegate(v);
+                return;
+            }
+        }
+        SWLog(@"refresh: no receiver found");
+
+        // Dump the responder chain + superview chain so we can find the owner.
+        UIResponder *r = (UIResponder *)self;
+        int depth = 0;
+        while (r && depth < 8) {
+            SWLog(@"refresh: responder[%d] %@", depth, NSStringFromClass([r class]));
+            if ([r respondsToSelector:@selector(nextResponder)]) r = [r nextResponder];
+            else break;
+            depth++;
+        }
+        UIView *v = [self isKindOfClass:UIView.class] ? (UIView *)self : nil;
+        int vd = 0;
+        while (v && vd < 6) {
+            SWLog(@"refresh: view[%d] %@", vd, NSStringFromClass([v class]));
+            v = v.superview;
+            vd++;
+        }
+
+        // Scan loaded classes for one that implements OnOpenRedEnvelopes.
+        int n = objc_getClassList(NULL, 0);
+        if (n > 0) {
+            Class *classes = (Class *)malloc(sizeof(Class) * n);
+            int got = objc_getClassList(classes, n);
+            int hits = 0;
+            SEL sel = NSSelectorFromString(@"OnOpenRedEnvelopes");
+            for (int i = 0; i < got; i++) {
+                Class c = classes[i];
+                if (class_respondsToSelector(c, sel)) {
+                    SWLog(@"refresh: class %@ implements OnOpenRedEnvelopes", NSStringFromClass(c));
+                    hits++;
+                    if (hits > 12) break;
+                }
+            }
+            free(classes);
+            SWLog(@"refresh: class scan done, hits=%d", hits);
+        }
     } @catch (NSException *e) {
-        SWLog(@"refresh: probe exception %@", e);
+        SWLog(@"refresh hook exception: %@", e);
     }
 }
 
