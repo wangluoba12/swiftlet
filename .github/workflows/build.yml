@@ -1,49 +1,7 @@
 name: Build swiftlet
-
-on:
-  workflow_dispatch:
-
+on: workflow_dispatch
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Probe environment
-        run: |
-          echo "===uname===" > diag.txt
-          uname -a >> diag.txt
-          echo "===tools===" >> diag.txt
-          which git clang make || true >> diag.txt
-          echo "===pwd===" >> diag.txt
-          pwd >> diag.txt
-          ls -la >> diag.txt
-          cat diag.txt
-
-      - name: Install deps
-        run: |
-          sudo apt-get update >> diag.txt 2>&1 || echo "APT_UPDATE_FAIL" >> diag.txt
-          sudo apt-get install -y clang ldid dpkg fakeroot >> diag.txt 2>&1 || echo "APT_INSTALL_FAIL" >> diag.txt
-          which clang ldid dpkg >> diag.txt 2>&1 || true
-          cat diag.txt
-
-      - name: Install Theos
-        run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos" >> diag.txt 2>&1 || echo "THEOS_CLONE_FAIL" >> diag.txt
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks" >> diag.txt 2>&1 || echo "SDK_CLONE_FAIL" >> diag.txt
-          ls "$HOME/theos/sdks" >> diag.txt 2>&1 || true
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          cat diag.txt
-
-      - name: Build
-        run: |
-          export THEOS="$HOME/theos"
-          make package >> diag.txt 2>&1 || echo "MAKE_FAIL" >> diag.txt
-          cat diag.txt
-
-      - name: Always upload diag
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diag
-          path: diag.txt
+      - run: echo "hello from runner"
