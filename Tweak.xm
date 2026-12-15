@@ -302,6 +302,7 @@ static void SWPresentSettings(id fromVC) {
         ni.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
     }
 }
+%new
 - (void)swiftlet_open {
     SWPresentSettings(self);
 }
