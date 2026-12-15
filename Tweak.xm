@@ -10,6 +10,7 @@
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <stdarg.h>
 
 #pragma mark - configuration (NSUserDefaults, suite)
 
@@ -43,6 +44,38 @@ static BOOL SWHitAny(NSString *text, NSString *pipe){
         if(t.length && [text rangeOfString:t].location!=NSNotFound) return YES;
     }
     return NO;
+}
+
+#pragma mark - debug log buffer
+
+static NSMutableArray *SWLogs(void) {
+    static NSMutableArray *a = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        a = [NSMutableArray array];
+    });
+    return a;
+}
+
+static NSString *SWLogText(void) {
+    return [SWLogs() componentsJoinedByString:@"\n"];
+}
+
+void SWLog(NSString *fmt, ...) {
+    if (!swOn()) return;
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"HH:mm:ss.SSS";
+    NSString *line = [NSString stringWithFormat:@"[%@] %@", [df stringFromDate:[NSDate date]], msg];
+    NSMutableArray *logs = SWLogs();
+    @synchronized(logs) {
+        [logs addObject:line];
+        if (logs.count > 300) [logs removeObjectAtIndex:0];
+    }
+    NSLog(@"[swiftlet] %@", msg);
 }
 
 #pragma mark - runtime helpers (no private headers required)
@@ -112,6 +145,7 @@ static BOOL SWIsTargetMessage(id wrap){
 
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
+    SWLog(@"hit message: content=%@ sender=%@", SWContent(wrap) ?: @"", SWSender(wrap) ?: @"");
     NSString *content=SWContent(wrap) ?: @"";
     NSString *sender=SWSender(wrap) ?: @"";
     if(SWHitAny(content, swStr(kTitleKW))) return;
@@ -130,9 +164,11 @@ static void SWPerform(id wrap){
 #pragma clang diagnostic pop
             }
         }
-        if(!mgr) return;
+        if(!mgr) { SWLog(@"manager not found"); return; }
+        SWLog(@"manager: %@", NSStringFromClass([mgr class]));
 
         // Optional info step observed in the reference build.
+        SWLog(@"responds getHBInfo:%d createHbRequest:%d QueryDetail:%d OnOpen:%d", SWHas(mgr,@"getHBInfo:"), SWHas(mgr,@"createHbRequest:"), SWHas(mgr,@"QueryRedEnvelopesDetailRequest:"), SWHas(mgr,@"OnOpenRedEnvelopes"));
         if(SWHas(mgr,@"getHBInfo:")){
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
@@ -155,7 +191,10 @@ static void SWPerform(id wrap){
         }
         // Trigger the open action (no-arg selector, observed verbatim).
         if(SWHas(mgr,@"OnOpenRedEnvelopes")){
+            SWLog(@"calling OnOpenRedEnvelopes");
             SWCall0(mgr,@"OnOpenRedEnvelopes");
+        } else {
+            SWLog(@"OnOpenRedEnvelopes not available");
         }
     };
 
@@ -169,10 +208,58 @@ static void SWPerform(id wrap){
     }
 }
 
+
+#pragma mark - debug log controller
+
+@interface SWDebugLogController : UIViewController
+@property (nonatomic, strong) UITextView *textView;
+@end
+
+@implementation SWDebugLogController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"调试日志";
+    self.view.backgroundColor = [UIColor whiteColor];
+
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"复制" style:UIBarButtonItemStylePlain target:self action:@selector(copyLog)];
+    // to be set after present
+
+    self.textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.textView.editable = NO;
+    self.textView.font = [UIFont systemFontOfSize:12];
+    self.textView.text = SWLogText();
+    self.textView.backgroundColor = [UIColor whiteColor];
+    [self.view addSubview:self.textView];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.textView.frame = self.view.bounds;
+}
+
+- (void)close {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)copyLog {
+    UIPasteboard *pb = [UIPasteboard generalPasteboard];
+    pb.string = SWLogText();
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已复制" message:@"日志已复制到剪贴板" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - settings controller
 
 @interface SWSettingsController : UITableViewController
 @end
+
+static void SWShowDebugLog(id fromVC);
 
 @implementation SWSettingsController
 
@@ -197,18 +284,20 @@ static void SWPerform(id wrap){
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) return @"功能";
     if (section == 1) return @"行为";
-    return @"过滤";
+    if (section == 2) return @"过滤";
+    return @"调试";
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 1;
     if (section == 1) return 1;
-    return 2;
+    if (section == 2) return 2;
+    return 1;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -231,10 +320,14 @@ static void SWPerform(id wrap){
         sw.on = (swMode() == 1);
         [sw addTarget:self action:@selector(modeToggle:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
-    } else {
+    } else if (indexPath.section == 2) {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.textLabel.text = (indexPath.row == 0) ? @"标题关键词" : @"发送者关键词";
+    } else {
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.textLabel.text = @"查看调试日志";
     }
     return cell;
 }
@@ -251,6 +344,10 @@ static void SWPerform(id wrap){
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 3) {
+        SWShowDebugLog(self);
+        return;
+    }
     if (indexPath.section != 2) return;
     NSString *key = (indexPath.row == 0) ? kTitleKW : kSenderKW;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑关键词" message:@"用 | 分隔多个关键词" preferredStyle:UIAlertControllerStyleAlert];
@@ -271,6 +368,21 @@ static void SWPerform(id wrap){
 // WeChat's settings row list lives in a controller whose cell identifiers vary
 // between builds. Hooking viewDidLoad on the settings controller class found
 // through the most common names, then appending our own row.
+
+
+static void SWShowDebugLog(id fromVC) {
+    SWDebugLogController *vc = [[SWDebugLogController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    id topp = fromVC;
+    if (![topp isKindOfClass:UIViewController.class]) {
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        if (!win) win = [UIApplication sharedApplication].windows.firstObject;
+        topp = win.rootViewController;
+    }
+    UIViewController *cur = (UIViewController *)topp;
+    while (cur.presentedViewController) cur = cur.presentedViewController;
+    [cur presentViewController:nav animated:YES completion:nil];
+}
 
 #pragma mark - presentation
 
@@ -341,5 +453,5 @@ static void SWPresentSettings(id fromVC) {
 %end
 
 %ctor {
-    NSLog(@"[swiftlet] loaded");
+    NSLog(@"[swiftlet] loaded"); SWLog(@"tweak loaded");
 }
