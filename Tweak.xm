@@ -446,7 +446,8 @@ static void SWPresentSettings(id fromVC) {
         SWLog(@"calling delegate WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:");
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [d performSelector:sel withObject:self];
+        // Disabled: argument signature is unverified.
+        // [d performSelector:sel withObject:self];
 #pragma clang diagnostic pop
     } else {
         SWLog(@"delegate does not respond OpenRedEnvelopes:");
