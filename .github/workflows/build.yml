@@ -19,7 +19,7 @@ jobs:
         run: |
           CID=$(docker create swiftlet-build)
           mkdir -p out
-          docker cp "$CID:/src/.theos/packages/." out/ || true
+          docker cp "$CID:/src/packages/." out/ || docker cp "$CID:/src/.theos/packages/." out/ || true
           docker rm "$CID"
           find out -type f
 
