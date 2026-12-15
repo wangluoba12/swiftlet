@@ -487,34 +487,19 @@ static void SWPresentSettings(id fromVC) {
 // instance, then trigger the open action on it.
 %hook WCRedEnvelopesReceiveControlLogic
 
-- (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
-    %orig;
-    SWLog(@"OnOpenRedEnvelopesRequest:%@ Error:%@", req ? NSStringFromClass([req class]) : @"nil", err ? NSStringFromClass([err class]) : @"nil");
-    // After the server answers, dismiss the detail card so the chat is usable again.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UIWindow *win = [UIApplication sharedApplication].keyWindow;
-        if (!win) win = [UIApplication sharedApplication].windows.firstObject;
-        UIViewController *top = win.rootViewController;
-        while (top.presentedViewController) top = top.presentedViewController;
-        if ([top respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
-            SWLog(@"dismissing top %@", NSStringFromClass([top class]));
-            [top dismissViewControllerAnimated:YES completion:nil];
-        }
-    });
-}
-
 - (void)startLogic {
     %orig;
-    SWLog(@"startLogic self=%@", NSStringFromClass([self class]));
-    if (!swOn() || !swAuto()) return;
-    SWInspectLogic(self);
+    SWLog(@"startLogic (log only)");
 }
 
 - (void)setRedEnvelopesDetailView:(id)view {
     %orig;
-    SWLog(@"setRedEnvelopesDetailView self=%@ view=%@", NSStringFromClass([self class]), view ? NSStringFromClass([view class]) : @"nil");
-    if (!swOn() || !swAuto()) return;
-    SWInspectLogic(self);
+    SWLog(@"setRedEnvelopesDetailView (log only)");
+}
+
+- (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
+    %orig;
+    SWLog(@"OnOpenRedEnvelopesRequest Error callback");
 }
 
 %end
