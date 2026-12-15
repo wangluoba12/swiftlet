@@ -120,6 +120,12 @@ static NSString *SWSender(id wrap){
     }
     return @"";
 }
+static NSString *SWPushBody(id wrap){
+    for(NSString *k in @[@"m_nsPushBody",@"pushBody",@"m_nsDes"]){
+        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
+    }
+    return nil;
+}
 static NSString *SWNativeURL(id wrap){
     for(NSString *k in @[@"m_nsUrl",@"m_nativeUrl",@"nativeUrl",@"url"]){
         @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
@@ -138,6 +144,10 @@ static BOOL SWIsTargetMessage(id wrap){
     if([url rangeOfString:@"weixinhongbao"].location!=NSNotFound) return YES;
     if([source rangeOfString:@"redenv"].location!=NSNotFound) return YES;
     if([content rangeOfString:@"<redenv"].location!=NSNotFound) return YES;
+    // relaxed: any mention of lucky-money keywords in push body or content
+    NSString *push=SWPushBody(wrap) ?: @"";
+    if([push rangeOfString:@"红包"].location!=NSNotFound) return YES;
+    if([content rangeOfString:@"红包"].location!=NSNotFound) return YES;
     return NO;
 }
 
@@ -428,16 +438,19 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)AsyncOnPreAddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
+    SWLog(@"AsyncOnPreAddMsg msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
 - (void)AddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
+    SWLog(@"AddMsg msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
 - (void)onNewSyncNotAddDBMessage:(id)wrap {
     %orig;
+    SWLog(@"onNewSyncNotAddDBMessage msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
