@@ -435,25 +435,28 @@ static void SWPresentSettings(id fromVC) {
 %hook WCRedEnvelopesReceiveHomeView
 
 - (void)refreshViewWithData:(id)data {
-    // PKC order: auto-open FIRST, then call the original implementation last.
-    if (swOn() && swAuto()) {
-        SWLog(@"refresh: self=%@ data=%@", NSStringFromClass([self class]), data ? NSStringFromClass([data class]) : @"nil");
-        // Dump the state dictionary (PKC reads an int flag from it before opening).
-        @try {
-            id base = [data valueForKey:@"m_structDicRedEnvelopesBaseInfo"];
-            SWLog(@"refresh: baseInfo=%@", base);
-            id detail = [data valueForKey:@"m_oWCRedEnvelopesDetailInfo"];
-            SWLog(@"refresh: detailInfo=%@", detail);
-        } @catch (NSException *e) { SWLog(@"refresh: dump ex %@", e); }
-        if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
-            Method m = class_getInstanceMethod([self class], NSSelectorFromString(@"OnOpenRedEnvelopes"));
-            IMP imp = m ? method_getImplementation(m) : NULL;
-            SWLog(@"OnOpenRedEnvelopes IMP=%p imageBase=%p", imp, (void *)_dyld_get_image_header(0));
-            SWLog(@"calling self OnOpenRedEnvelopes (pre-orig)");
-            SWCall0(self, @"OnOpenRedEnvelopes");
-        }
-    }
     %orig;
+    if (!swOn() || !swAuto()) return;
+
+    // Simulate a real tap on the "open" button. A manual tap is proven to work,
+    // so sending the button's own TouchUpInside action runs the exact same,
+    // correct chain (state -> request -> claim).
+    static NSDate *lastAutoOpen = nil;
+    NSDate *now = [NSDate date];
+    if (lastAutoOpen && [now timeIntervalSinceDate:lastAutoOpen] < 1.0) return;
+    lastAutoOpen = now;
+
+    @try {
+        UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
+        if (!btn) {
+            SWLog(@"auto: openRedEnvelopesButton not found");
+            return;
+        }
+        SWLog(@"auto: simulating tap on %@", NSStringFromClass([btn class]));
+        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+    } @catch (NSException *e) {
+        SWLog(@"auto: tap exception %@", e);
+    }
 }
 
 %end
