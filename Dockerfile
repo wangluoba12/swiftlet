@@ -12,4 +12,5 @@ RUN ln -s /opt/sdks/iPhoneOS14.5.sdk /opt/theos/sdks/iPhoneOS14.5.sdk 2>/dev/nul
 RUN mkdir -p /opt/theos/toolchain/linux/iphone/bin && \
     ln -sf /usr/bin/clang /opt/theos/toolchain/linux/iphone/bin/clang && \
     ln -sf /usr/bin/clang++ /opt/theos/toolchain/linux/iphone/bin/clang++ && \
+    printf '#!/bin/sh\nexec clang++ -fuse-ld=lld --ld-path=/usr/bin/ld64.lld "$@"\n' > /opt/theos/toolchain/linux/iphone/bin/clang++ && chmod +x /opt/theos/toolchain/linux/iphone/bin/clang++ && \
     make package
