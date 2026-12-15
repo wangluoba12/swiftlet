@@ -459,6 +459,42 @@ static void SWPresentSettings(id fromVC) {
             }
         }
         SWLog(@"refresh: no receiver found");
+
+        // Dump the responder chain + superview chain so we can find the owner.
+        UIResponder *r = (UIResponder *)self;
+        int depth = 0;
+        while (r && depth < 8) {
+            SWLog(@"refresh: responder[%d] %@", depth, NSStringFromClass([r class]));
+            if ([r respondsToSelector:@selector(nextResponder)]) r = [r nextResponder];
+            else break;
+            depth++;
+        }
+        UIView *v = [self isKindOfClass:UIView.class] ? (UIView *)self : nil;
+        int vd = 0;
+        while (v && vd < 6) {
+            SWLog(@"refresh: view[%d] %@", vd, NSStringFromClass([v class]));
+            v = v.superview;
+            vd++;
+        }
+
+        // Scan loaded classes for one that implements OnOpenRedEnvelopes.
+        int n = objc_getClassList(NULL, 0);
+        if (n > 0) {
+            Class *classes = (Class *)malloc(sizeof(Class) * n);
+            int got = objc_getClassList(classes, n);
+            int hits = 0;
+            SEL sel = NSSelectorFromString(@"OnOpenRedEnvelopes");
+            for (int i = 0; i < got; i++) {
+                Class c = classes[i];
+                if (class_respondsToSelector(c, sel)) {
+                    SWLog(@"refresh: class %@ implements OnOpenRedEnvelopes", NSStringFromClass(c));
+                    hits++;
+                    if (hits > 12) break;
+                }
+            }
+            free(classes);
+            SWLog(@"refresh: class scan done, hits=%d", hits);
+        }
     } @catch (NSException *e) {
         SWLog(@"refresh hook exception: %@", e);
     }
