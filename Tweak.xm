@@ -437,23 +437,10 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (!swOn() || !swAuto()) return;
     SWLog(@"refresh: self=%@", NSStringFromClass([self class]));
-    SWLog(@"refresh: self responds OnOpenRedEnvelopes=%d, HomeViewOpenRedEnvelopes:=%d",
-          (int)[self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")],
-          (int)[self respondsToSelector:NSSelectorFromString(@"WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:")]);
-    id d = nil;
-    @try { d = [self valueForKey:@"m_delegate"]; } @catch (NSException *e) {}
-    if (!d) { SWLog(@"refresh: m_delegate nil"); return; }
-    SWLog(@"refresh: delegate=%@", NSStringFromClass([d class]));
-    SEL sel = NSSelectorFromString(@"WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:");
-    if ([d respondsToSelector:sel]) {
-        SWLog(@"calling delegate WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:");
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        // Disabled: argument signature is unverified.
-        // [d performSelector:sel withObject:self];
-#pragma clang diagnostic pop
-    } else {
-        SWLog(@"delegate does not respond OpenRedEnvelopes:");
+    // Verified on-device: WCRedEnvelopesReceiveHomeView implements OnOpenRedEnvelopes.
+    if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
+        SWLog(@"calling self OnOpenRedEnvelopes");
+        SWCall0(self, @"OnOpenRedEnvelopes");
     }
 }
 
