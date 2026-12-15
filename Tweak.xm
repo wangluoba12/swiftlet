@@ -264,16 +264,16 @@ static void SWPerform(id wrap){
 // between builds. Hooking viewDidLoad on the settings controller class found
 // through the most common names, then appending our own row.
 
-%hook WCMainSettingsViewController
-- (void)viewDidLoad {
+%hook NewSettingViewController
+- (void)reloadTableData {
     %orig;
     id me = self;
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
-    btn.frame = CGRectMake(0, 0, 80, 40);
-    [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
     UINavigationItem *ni = [me respondsToSelector:@selector(navigationItem)] ? [me performSelector:@selector(navigationItem)] : nil;
-    if (ni) {
+    if (ni && !ni.rightBarButtonItem) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
+        btn.frame = CGRectMake(0, 0, 80, 40);
+        [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
         ni.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
     }
 }
