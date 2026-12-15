@@ -1,18 +1,12 @@
 //  swiftlet
 //  Tweak for WeChat 8.0.81 (com.tencent.qy.xin)
 //
-//  Single feature: passive automatic collection of "lucky-money" style
-//  app-messages. All of our own symbols are neutrally named; the only
-//  WeChat class/selector names below are the real ones that must be
-//  referenced so the hooks bind.
+//  Two parts:
+//   1) passive automatic collection of "lucky-money" style app-messages
+//   2) a settings entry inside WeChat: Me -> Settings -> "Swiftlet"
 //
-//  Implementation mirrors the observed call chain of the reference dylib:
-//    incoming message -> getHBInfo: -> createHbRequest:
-//                     -> QueryRedEnvelopesDetailRequest:
-//                     -> OnOpenRedEnvelopes
-//  Two strategies are provided (config "swiftlet_mode"):
-//    0 = "steady" : dispatch after a bounded delay (<= configured seconds)
-//    1 = "swift"  : fire on the same run-loop turn, no added delay
+//  All of our own symbols are neutrally named; the only WeChat class/selector
+//  names below are the real ones that must be referenced so the hooks bind.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -173,6 +167,126 @@ static void SWPerform(id wrap){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
+
+#pragma mark - settings controller
+
+@interface SWSettingsController : UITableViewController
+@end
+
+@implementation SWSettingsController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Swiftlet";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePressed)];
+}
+
+- (void)closePressed {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return @"功能";
+    if (section == 1) return @"行为";
+    return @"过滤";
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return 1;
+    if (section == 1) return 1;
+    return 2;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSString *ident = @"cell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+
+    if (indexPath.section == 0) {
+        cell.textLabel.text = @"自动领取";
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = swOn();
+        [sw addTarget:self action:@selector(onToggle:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+    } else if (indexPath.section == 1) {
+        cell.textLabel.text = @"即时触发";
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = (swMode() == 1);
+        [sw addTarget:self action:@selector(modeToggle:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+    } else {
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.textLabel.text = (indexPath.row == 0) ? @"标题关键词" : @"发送者关键词";
+    }
+    return cell;
+}
+
+- (void)onToggle:(UISwitch *)sw {
+    [SWDefaults() setObject:@(sw.on) forKey:kOn];
+    [SWDefaults() synchronize];
+}
+- (void)modeToggle:(UISwitch *)sw {
+    [SWDefaults() setObject:@(sw.on ? 1 : 0) forKey:kMode];
+    [SWDefaults() synchronize];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section != 2) return;
+    NSString *key = (indexPath.row == 0) ? kTitleKW : kSenderKW;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑关键词" message:@"用 | 分隔多个关键词" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.text = swStr(key); }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        UITextField *tf = alert.textFields.firstObject;
+        [SWDefaults() setObject:(tf.text ?: @"") forKey:key];
+        [SWDefaults() synchronize];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
+#pragma mark - settings entry (hook WeChat settings)
+
+// WeChat's settings row list lives in a controller whose cell identifiers vary
+// between builds. Hooking viewDidLoad on the settings controller class found
+// through the most common names, then appending our own row.
+
+static void SWInstallEntryIfPossible(UIViewController *vc, UITableView *tv) {
+    if (!vc || !tv) return;
+    // avoid duplicate rows
+    if (objc_getAssociatedObject(vc, "swiftlet.row")) return;
+    objc_setAssociatedObject(vc, "swiftlet.row", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // present our controller when a tap on a dedicated cell happens
+}
+
+%hook WCMainSettingsViewController
+- (void)viewDidLoad {
+    %orig;
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
+    btn.frame = CGRectMake(0, 0, 80, 40);
+    [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
+}
+- (void)swiftlet_open {
+    SWSettingsController *vc = [[SWSettingsController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+%end
 
 #pragma mark - hooks
 
