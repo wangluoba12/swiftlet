@@ -81,14 +81,6 @@ void SWLog(NSString *fmt, ...) {
 
 #pragma mark - runtime helpers (no private headers required)
 
-static id SWCall0(id obj, NSString *sel){
-    SEL s=NSSelectorFromString(sel);
-    if(!obj || ![obj respondsToSelector:s]) return nil;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-    return [obj performSelector:s];
-#pragma clang diagnostic pop
-}
 
 // Find a singleton on a class using the common factory names.
 
