@@ -1,8 +1,9 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-    clang lld libc++-dev libc++abi-dev make git curl perl python3 zip dpkg fakeroot ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && \
+    (apt-get install -y -qq --no-install-recommends clang lld libc++-dev libc++abi-dev make git curl perl python3 zip dpkg fakeroot ca-certificates || \
+     (sleep 5 && apt-get update -qq && apt-get install -y -qq --fix-missing --no-install-recommends clang lld libc++-dev libc++abi-dev make git curl perl python3 zip dpkg fakeroot ca-certificates)) && \
+    rm -rf /var/lib/apt/lists/*
 RUN curl -L -o /tmp/sdk.tar.xz https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS14.5.sdk.tar.xz \
     && mkdir -p /opt/theos/sdks && tar -xJf /tmp/sdk.tar.xz -C /opt/theos/sdks && rm /tmp/sdk.tar.xz \
     && ls /opt/theos/sdks
