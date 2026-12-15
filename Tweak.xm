@@ -444,8 +444,21 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (!swOn() || !swAuto()) return;
     @try {
-        id delegate = [self valueForKey:@"delegate"];
-        SWOpenFromDelegate(delegate);
+        // Probe every plausible receiver we can reach from this view.
+        id d = [self valueForKey:@"delegate"];
+        SWLog(@"refresh: delegate=%@", d ? NSStringFromClass([d class]) : @"nil");
+        if (d) { SWOpenFromDelegate(d); return; }
+
+        // Some builds keep the logic controller on the view's ivars.
+        for (NSString *k in @[@"controlLogic", @"logicController", @"logic", @"controller", @"_delegate", @"redEnvelopesLogic"]) {
+            id v = [self valueForKey:k];
+            if (v) {
+                SWLog(@"refresh: key %@ -> %@", k, NSStringFromClass([v class]));
+                SWOpenFromDelegate(v);
+                return;
+            }
+        }
+        SWLog(@"refresh: no receiver found");
     } @catch (NSException *e) {
         SWLog(@"refresh hook exception: %@", e);
     }
