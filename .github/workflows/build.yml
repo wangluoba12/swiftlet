@@ -1,6 +1,8 @@
 name: Build swiftlet
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -9,41 +11,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Probe environment
+      - name: Install build deps
         run: |
-          echo "===uname===" > diag.txt
-          uname -a >> diag.txt
-          echo "===tools===" >> diag.txt
-          which git clang make || true >> diag.txt
-          echo "===pwd===" >> diag.txt
-          pwd >> diag.txt
-          ls -la >> diag.txt
-          cat diag.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang dpkg git curl
+          # ldid 不在 Ubuntu 源，下载预编译二进制
+          curl -L -o /usr/local/bin/ldid https://github.com/rpetrich/ldid/raw/master/ldid_linux_x86_64 2>/dev/null || \
+          curl -L -o /usr/local/bin/ldid https://github.com/theos/ldid/releases/latest/download/ldid_linux_x86_64
+          chmod +x /usr/local/bin/ldid
+          ldid 2>&1 | head -2 || true
 
-      - name: Install deps
+      - name: Install Theos + iOS SDK
         run: |
-          sudo apt-get update >> diag.txt 2>&1 || echo "APT_UPDATE_FAIL" >> diag.txt
-          sudo apt-get install -y clang ldid dpkg fakeroot >> diag.txt 2>&1 || echo "APT_INSTALL_FAIL" >> diag.txt
-          which clang ldid dpkg >> diag.txt 2>&1 || true
-          cat diag.txt
-
-      - name: Install Theos
-        run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos" >> diag.txt 2>&1 || echo "THEOS_CLONE_FAIL" >> diag.txt
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks" >> diag.txt 2>&1 || echo "SDK_CLONE_FAIL" >> diag.txt
-          ls "$HOME/theos/sdks" >> diag.txt 2>&1 || true
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          # sdks 目录已存在（theos vendor），先删再克隆
+          rm -rf "$HOME/theos/sdks"
+          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
+          ls "$HOME/theos/sdks" | head
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          cat diag.txt
 
-      - name: Build
+      - name: Build deb
         run: |
           export THEOS="$HOME/theos"
-          make package >> diag.txt 2>&1 || echo "MAKE_FAIL" >> diag.txt
-          cat diag.txt
+          make clean || true
+          make package
 
-      - name: Always upload diag
-        if: always()
+      - name: Upload deb
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: diag
-          path: diag.txt
+          name: swiftlet-deb
+          path: .theos/packages/*.deb
+
+      - name: Upload log on fail
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            .theos/**/*.log
+          if-no-files-found: ignore
