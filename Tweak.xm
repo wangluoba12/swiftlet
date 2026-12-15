@@ -153,14 +153,18 @@ static BOOL SWIsTargetMessage(id wrap){
 
 #pragma mark - the action
 
-static void SWOpenFromDelegate(id delegateObj) {
-    if (!delegateObj) { SWLog(@"delegate nil"); return; }
-    SWLog(@"delegate class=%@ respondsOnOpen=%d respondsReq=%d", NSStringFromClass([delegateObj class]),
-          SWHas(delegateObj, @"OnOpenRedEnvelopes"),
-          SWHas(delegateObj, @"OnOpenRedEnvelopesRequest:Error:"));
-    if (SWHas(delegateObj, @"OnOpenRedEnvelopes")) {
-        SWLog(@"calling delegate OnOpenRedEnvelopes");
-        SWCall0(delegateObj, @"OnOpenRedEnvelopes");
+// We confirmed on-device: WCRedEnvelopesReceiveControlLogic has no
+// OnOpenRedEnvelopes, but it does have OnOpenRedEnvelopesRequest:Error: (a
+// network callback). Real open entry points live on WCRedEnvelopesLogicMgr /
+// WCRedEnvelopesControlMgr. Log what the instance actually exposes.
+static void SWInspectLogic(id logic) {
+    if (!logic) { SWLog(@"logic nil"); return; }
+    SWLog(@"logic %@", NSStringFromClass([logic class]));
+    NSArray *cands = @[@"OnOpenRedEnvelopes", @"OnOpenRedEnvelopesRequest:Error:",
+                       @"OnContinueOpenRedEnvelopesRequest:", @"startLogic",
+                       @"setRedEnvelopesDetailView:"];
+    for (NSString *sel in cands) {
+        SWLog(@"  %@ => %d", sel, SWHas(logic, sel));
     }
 }
 
@@ -456,14 +460,14 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     SWLog(@"startLogic self=%@", NSStringFromClass([self class]));
     if (!swOn() || !swAuto()) return;
-    SWOpenFromDelegate(self);
+    SWInspectLogic(self);
 }
 
 - (void)setRedEnvelopesDetailView:(id)view {
     %orig;
     SWLog(@"setRedEnvelopesDetailView self=%@ view=%@", NSStringFromClass([self class]), view ? NSStringFromClass([view class]) : @"nil");
     if (!swOn() || !swAuto()) return;
-    SWOpenFromDelegate(self);
+    SWInspectLogic(self);
 }
 
 %end
