@@ -11,6 +11,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <stdarg.h>
+#import <mach-o/dyld.h>
 
 #pragma mark - configuration (NSUserDefaults, suite)
 
@@ -445,6 +446,9 @@ static void SWPresentSettings(id fromVC) {
             SWLog(@"refresh: detailInfo=%@", detail);
         } @catch (NSException *e) { SWLog(@"refresh: dump ex %@", e); }
         if ([self respondsToSelector:NSSelectorFromString(@"OnOpenRedEnvelopes")]) {
+            Method m = class_getInstanceMethod([self class], NSSelectorFromString(@"OnOpenRedEnvelopes"));
+            IMP imp = m ? method_getImplementation(m) : NULL;
+            SWLog(@"OnOpenRedEnvelopes IMP=%p imageBase=%p", imp, (void *)_dyld_get_image_header(0));
             SWLog(@"calling self OnOpenRedEnvelopes (pre-orig)");
             SWCall0(self, @"OnOpenRedEnvelopes");
         }
