@@ -1,0 +1,209 @@
+//  swiftlet
+//  Tweak for WeChat 8.0.81 (com.tencent.qy.xin)
+//
+//  Single feature: passive automatic collection of "lucky-money" style
+//  app-messages. All of our own symbols are neutrally named; the only
+//  WeChat class/selector names below are the real ones that must be
+//  referenced so the hooks bind.
+//
+//  Implementation mirrors the observed call chain of the reference dylib:
+//    incoming message -> getHBInfo: -> createHbRequest:
+//                     -> QueryRedEnvelopesDetailRequest:
+//                     -> OnOpenRedEnvelopes
+//  Two strategies are provided (config "swiftlet_mode"):
+//    0 = "steady" : dispatch after a bounded delay (<= configured seconds)
+//    1 = "swift"  : fire on the same run-loop turn, no added delay
+
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+#pragma mark - configuration (NSUserDefaults, suite)
+
+static NSString * const kSuite   = @"com.swiftlet.prefs";
+static NSString * const kOn      = @"swiftlet_on";         // BOOL, default YES
+static NSString * const kAuto    = @"swiftlet_auto";        // BOOL, default YES
+static NSString * const kMode    = @"swiftlet_mode";        // NSInteger 0/1
+static NSString * const kDelay   = @"swiftlet_delay";       // double seconds
+static NSString * const kTitleKW = @"swiftlet_title_kw";    // pipe separated
+static NSString * const kSenderKW= @"swiftlet_sender_kw";   // pipe separated wxid
+
+static NSUserDefaults *SWDefaults(void) {
+    static NSUserDefaults *d = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        d = [[NSUserDefaults alloc] initWithSuiteName:kSuite] ?: [NSUserDefaults standardUserDefaults];
+    });
+    return d;
+}
+static BOOL swOn(void){ id v=[SWDefaults() objectForKey:kOn]; return v?[v boolValue]:YES; }
+static BOOL swAuto(void){ id v=[SWDefaults() objectForKey:kAuto]; return v?[v boolValue]:YES; }
+static NSInteger swMode(void){ id v=[SWDefaults() objectForKey:kMode]; return v?[v integerValue]:0; }
+static double swDelay(void){ id v=[SWDefaults() objectForKey:kDelay]; return v?[v doubleValue]:0.0; }
+static NSString* swStr(NSString*k){ return [SWDefaults() stringForKey:k] ?: @""; }
+
+static BOOL SWHitAny(NSString *text, NSString *pipe){
+    if(text.length==0||pipe.length==0) return NO;
+    for(NSString *raw in [pipe componentsSeparatedByString:@"|"]){
+        NSString *t=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(t.length && [text rangeOfString:t].location!=NSNotFound) return YES;
+    }
+    return NO;
+}
+
+#pragma mark - runtime helpers (no private headers required)
+
+static id SWCall0(id obj, NSString *sel){
+    SEL s=NSSelectorFromString(sel);
+    if(!obj || ![obj respondsToSelector:s]) return nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    return [obj performSelector:s];
+#pragma clang diagnostic pop
+}
+static BOOL SWHas(id obj, NSString *sel){ return obj && [obj respondsToSelector:NSSelectorFromString(sel)]; }
+
+// Find a singleton on a class using the common factory names.
+static id SWSingleton(NSString *className){
+    Class c=NSClassFromString(className);
+    if(!c) return nil;
+    NSArray *names=@[@"sharedManager",@"sharedInstance",@"shareInstance",@"sharedLogicMgr",@"shareLogicMgr",@"sharedWCRedEnvelopesLogicMgr"];
+    for(NSString *n in names){ id o=SWCall0(c,n); if(o) return o; }
+    return nil;
+}
+
+#pragma mark - message detection
+
+// Message object shape used by WeChat; we read only via KVC so no header needed.
+static NSString *SWContent(id wrap){
+    for(NSString *k in @[@"m_nsContent",@"content",@"msgContent"]){
+        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
+    }
+    return nil;
+}
+static NSString *SWSource(id wrap){
+    for(NSString *k in @[@"m_nsMsgSource",@"msgSource"]){
+        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
+    }
+    return nil;
+}
+static NSString *SWSender(id wrap){
+    for(NSString *k in @[@"m_nsFromUsr",@"m_nsFromUsrName",@"fromUsr"]){
+        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
+    }
+    return @"";
+}
+static NSString *SWNativeURL(id wrap){
+    for(NSString *k in @[@"m_nsUrl",@"m_nativeUrl",@"nativeUrl",@"url"]){
+        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
+    }
+    return nil;
+}
+
+// Lucky-money app messages carry "weixin://weixinhongbao" (seen in ref dylib),
+// or a redenv system node. Strict enough to avoid ordinary links.
+static BOOL SWIsTargetMessage(id wrap){
+    if(!wrap) return NO;
+    NSString *content=SWContent(wrap) ?: @"";
+    NSString *source=SWSource(wrap) ?: @"";
+    NSString *url=SWNativeURL(wrap) ?: @"";
+    if([content rangeOfString:@"weixin://weixinhongbao"].location!=NSNotFound) return YES;
+    if([url rangeOfString:@"weixinhongbao"].location!=NSNotFound) return YES;
+    if([source rangeOfString:@"redenv"].location!=NSNotFound) return YES;
+    if([content rangeOfString:@"<redenv"].location!=NSNotFound) return YES;
+    return NO;
+}
+
+#pragma mark - the action
+
+static void SWPerform(id wrap){
+    if(!swOn() || !swAuto()) return;
+    NSString *content=SWContent(wrap) ?: @"";
+    NSString *sender=SWSender(wrap) ?: @"";
+    if(SWHitAny(content, swStr(kTitleKW))) return;
+    if(SWHitAny(sender, swStr(kSenderKW))) return;
+
+    void (^fire)(void) = ^{
+        // Resolve the manager that owns the receive request chain.
+        id mgr=SWSingleton(@"WCRedEnvelopesLogicMgr");
+        if(!mgr){
+            // Some builds expose it through CMessageMgr service center.
+            id cm=SWSingleton(@"CMessageMgr");
+            if(SWHas(cm,@"getService:")){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                mgr=[cm performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(@"WCRedEnvelopesLogicMgr")];
+#pragma clang diagnostic pop
+            }
+        }
+        if(!mgr) return;
+
+        // Optional info step observed in the reference build.
+        if(SWHas(mgr,@"getHBInfo:")){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            id info=[mgr performSelector:NSSelectorFromString(@"getHBInfo:") withObject:wrap];
+#pragma clang diagnostic pop
+            if(info){
+                if(SWHas(mgr,@"createHbRequest:")){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                    id req=[mgr performSelector:NSSelectorFromString(@"createHbRequest:") withObject:info];
+#pragma clang diagnostic pop
+                    if(req && SWHas(mgr,@"QueryRedEnvelopesDetailRequest:")){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                        [mgr performSelector:NSSelectorFromString(@"QueryRedEnvelopesDetailRequest:") withObject:req];
+#pragma clang diagnostic pop
+                    }
+                }
+            }
+        }
+        // Trigger the open action (no-arg selector, observed verbatim).
+        if(SWHas(mgr,@"OnOpenRedEnvelopes")){
+            SWCall0(mgr,@"OnOpenRedEnvelopes");
+        }
+    };
+
+    if(swMode()==1){
+        fire();
+    }else{
+        double d=swDelay();
+        if(d<0) d=0;
+        if(d>60) d=60;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
+    }
+}
+
+#pragma mark - hooks
+
+%hook CMessageMgr
+
+- (void)AsyncOnPreAddMsg:(id)arg1 MsgWrap:(id)wrap {
+    %orig;
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
+}
+
+- (void)AddMsg:(id)arg1 MsgWrap:(id)wrap {
+    %orig;
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
+}
+
+- (void)onNewSyncNotAddDBMessage:(id)wrap {
+    %orig;
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
+}
+
+%end
+
+// Some builds surface the open action on the receive controller; forward it.
+%hook WCRedEnvelopesReceiveControlLogic
+
+- (void)OnOpenRedEnvelopes {
+    %orig;
+}
+
+%end
+
+%ctor {
+    NSLog(@"[swiftlet] loaded");
+}

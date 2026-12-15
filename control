@@ -1,0 +1,9 @@
+Package: com.swiftlet.tweak
+Name: swiftlet
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Neutral-named auto-collection tweak for WeChat 8.0.81
+Maintainer: You
+Author: You
+Section: Tweaks
+Depends: mobilesubstrate
