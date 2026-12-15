@@ -1,10 +1,7 @@
 FROM cauan/theos:latest
+RUN rm -rf /opt/theos/sdks && \
+    git clone --depth 1 https://github.com/theos/sdks.git /opt/theos/sdks && \
+    ls /opt/theos/sdks
 WORKDIR /src
-RUN ls -la /opt/theos/sdks/ 2>/dev/null | tee /sdks.txt || true
 COPY . .
-# 用镜像自带的最新 SDK 覆盖 Makefile 的目标版本
-RUN SDK=$(ls /opt/theos/sdks/ 2>/dev/null | grep -oE 'iPhoneOS[0-9.]+sdk' | sed 's/iPhoneOS//;s/sdk//' | sort -V | tail -1); \
-    echo "Detected SDK: $SDK"; \
-    if [ -n "$SDK" ]; then sed -i "s/iphone:clang:[^:]*:/iphone:clang:$SDK:/" Makefile; fi; \
-    cat Makefile; \
-    make package
+RUN make package
