@@ -492,7 +492,6 @@ static void SWPresentSettings(id fromVC) {
     SWLog(@"OnOpenRedEnvelopesRequest:%@ Error:%@", req ? NSStringFromClass([req class]) : @"nil", err ? NSStringFromClass([err class]) : @"nil");
     // After the server answers, dismiss the detail card so the chat is usable again.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        id vc = nil;
         UIWindow *win = [UIApplication sharedApplication].keyWindow;
         if (!win) win = [UIApplication sharedApplication].windows.firstObject;
         UIViewController *top = win.rootViewController;
