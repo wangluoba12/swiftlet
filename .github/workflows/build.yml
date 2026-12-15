@@ -1,8 +1,6 @@
 name: Build swiftlet
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -11,20 +9,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build deps
+      - name: Probe environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang ldid dpkg git
-          which clang ldid dpkg
+          echo "===uname===" > diag.txt
+          uname -a >> diag.txt
+          echo "===tools===" >> diag.txt
+          which git clang make || true >> diag.txt
+          echo "===pwd===" >> diag.txt
+          pwd >> diag.txt
+          ls -la >> diag.txt
+          cat diag.txt
 
-      - name: Install Theos + iOS SDK
+      - name: Install deps
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
-          ls "$HOME/theos/sdks"
+          sudo apt-get update >> diag.txt 2>&1 || echo "APT_UPDATE_FAIL" >> diag.txt
+          sudo apt-get install -y clang ldid dpkg fakeroot >> diag.txt 2>&1 || echo "APT_INSTALL_FAIL" >> diag.txt
+          which clang ldid dpkg >> diag.txt 2>&1 || true
+          cat diag.txt
+
+      - name: Install Theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos" >> diag.txt 2>&1 || echo "THEOS_CLONE_FAIL" >> diag.txt
+          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks" >> diag.txt 2>&1 || echo "SDK_CLONE_FAIL" >> diag.txt
+          ls "$HOME/theos/sdks" >> diag.txt 2>&1 || true
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          cat diag.txt
 
-      - name: Build deb
+      - name: Build
         run: |
           export THEOS="$HOME/theos"
-          make package
+          make package >> diag.txt 2>&1 || echo "MAKE_FAIL" >> diag.txt
+          cat diag.txt
+
+      - name: Always upload diag
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag
+          path: diag.txt
