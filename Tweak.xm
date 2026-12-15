@@ -176,7 +176,7 @@ static void SWPerform(id wrap){
 @implementation SWSettingsController
 
 - (instancetype)init {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    self = [super initWithStyle:UITableViewStyleGrouped];
     return self;
 }
 
@@ -275,16 +275,21 @@ static void SWInstallEntryIfPossible(UIViewController *vc, UITableView *tv) {
 %hook WCMainSettingsViewController
 - (void)viewDidLoad {
     %orig;
+    UIViewController *me = self;
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     [btn setTitle:@"Swiftlet" forState:UIControlStateNormal];
     btn.frame = CGRectMake(0, 0, 80, 40);
     [btn addTarget:self action:@selector(swiftlet_open) forControlEvents:UIControlEventTouchUpInside];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
+    UINavigationItem *ni = [me respondsToSelector:@selector(navigationItem)] ? [me performSelector:@selector(navigationItem)] : nil;
+    if (ni) {
+        ni.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:btn];
+    }
 }
 - (void)swiftlet_open {
     SWSettingsController *vc = [[SWSettingsController alloc] init];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    [self presentViewController:nav animated:YES completion:nil];
+    UIViewController *me = self;
+    [me presentViewController:nav animated:YES completion:nil];
 }
 %end
 
