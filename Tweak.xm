@@ -176,8 +176,17 @@ static void SWPerform(id wrap){
 @implementation SWSettingsController
 
 - (instancetype)init {
-    self = [super initWithStyle:UITableViewStyleGrouped];
+    self = [self initWithStyle:UITableViewStyleGrouped];
     return self;
+}
+
+- (instancetype)initWithStyle:(UITableViewStyle)style {
+    self = [super initWithStyle:style];
+    return self;
+}
+
+- (void)dealloc {
+    NSLog(@"[swiftlet] settings dealloc");
 }
 
 - (void)viewDidLoad {
@@ -278,12 +287,28 @@ static void SWPerform(id wrap){
     }
 }
 - (void)swiftlet_open {
-    SWSettingsController *vc = [[SWSettingsController alloc] init];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    id me = self;
-    [me presentViewController:nav animated:YES completion:nil];
+    SWPresentSettings(self);
 }
 %end
+
+#pragma mark - presentation
+
+static void SWPresentSettings(id fromVC) {
+    SWSettingsController *vc = [[SWSettingsController alloc] init];
+    if (!vc) return;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    id topp = fromVC;
+    if (![topp isKindOfClass:UIViewController.class]) {
+        topp = nil;
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        if (!win) win = [UIApplication sharedApplication].windows.firstObject;
+        topp = win.rootViewController;
+    }
+    // climb to a controller that is currently presented
+    UIViewController *cur = (UIViewController *)topp;
+    while (cur.presentedViewController) cur = cur.presentedViewController;
+    [cur presentViewController:nav animated:YES completion:nil];
+}
 
 #pragma mark - hooks
 
