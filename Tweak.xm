@@ -153,6 +153,17 @@ static BOOL SWIsTargetMessage(id wrap){
 
 #pragma mark - the action
 
+static void SWOpenFromDelegate(id delegateObj) {
+    if (!delegateObj) { SWLog(@"delegate nil"); return; }
+    SWLog(@"delegate class=%@ respondsOnOpen=%d respondsReq=%d", NSStringFromClass([delegateObj class]),
+          SWHas(delegateObj, @"OnOpenRedEnvelopes"),
+          SWHas(delegateObj, @"OnOpenRedEnvelopesRequest:Error:"));
+    if (SWHas(delegateObj, @"OnOpenRedEnvelopes")) {
+        SWLog(@"calling delegate OnOpenRedEnvelopes");
+        SWCall0(delegateObj, @"OnOpenRedEnvelopes");
+    }
+}
+
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
     SWLog(@"hit message: content=%@ sender=%@", SWContent(wrap) ?: @"", SWSender(wrap) ?: @"");
@@ -162,10 +173,10 @@ static void SWPerform(id wrap){
     if(SWHitAny(sender, swStr(kSenderKW))) return;
 
     void (^fire)(void) = ^{
-        // Resolve the manager that owns the receive request chain.
+        // PKC path: the open action lives on the delegate of WCRedEnvelopesReceiveHomeView.
+        // Also keep the manager attempt as a fallback.
         id mgr=SWSingleton(@"WCRedEnvelopesLogicMgr");
         if(!mgr){
-            // Some builds expose it through CMessageMgr service center.
             id cm=SWSingleton(@"CMessageMgr");
             if(SWHas(cm,@"getService:")){
 #pragma clang diagnostic push
@@ -174,37 +185,14 @@ static void SWPerform(id wrap){
 #pragma clang diagnostic pop
             }
         }
-        if(!mgr) { SWLog(@"manager not found"); return; }
-        SWLog(@"manager: %@", NSStringFromClass([mgr class]));
-
-        // Optional info step observed in the reference build.
-        SWLog(@"responds getHBInfo:%d createHbRequest:%d QueryDetail:%d OnOpen:%d", SWHas(mgr,@"getHBInfo:"), SWHas(mgr,@"createHbRequest:"), SWHas(mgr,@"QueryRedEnvelopesDetailRequest:"), SWHas(mgr,@"OnOpenRedEnvelopes"));
-        if(SWHas(mgr,@"getHBInfo:")){
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            id info=[mgr performSelector:NSSelectorFromString(@"getHBInfo:") withObject:wrap];
-#pragma clang diagnostic pop
-            if(info){
-                if(SWHas(mgr,@"createHbRequest:")){
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                    id req=[mgr performSelector:NSSelectorFromString(@"createHbRequest:") withObject:info];
-#pragma clang diagnostic pop
-                    if(req && SWHas(mgr,@"QueryRedEnvelopesDetailRequest:")){
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                        [mgr performSelector:NSSelectorFromString(@"QueryRedEnvelopesDetailRequest:") withObject:req];
-#pragma clang diagnostic pop
-                    }
-                }
+        if(mgr){
+            SWLog(@"manager: %@", NSStringFromClass([mgr class]));
+            if(SWHas(mgr,@"OnOpenRedEnvelopes")){
+                SWLog(@"calling manager OnOpenRedEnvelopes");
+                SWCall0(mgr,@"OnOpenRedEnvelopes");
             }
-        }
-        // Trigger the open action (no-arg selector, observed verbatim).
-        if(SWHas(mgr,@"OnOpenRedEnvelopes")){
-            SWLog(@"calling OnOpenRedEnvelopes");
-            SWCall0(mgr,@"OnOpenRedEnvelopes");
         } else {
-            SWLog(@"OnOpenRedEnvelopes not available");
+            SWLog(@"manager not found (delegate path will fire)");
         }
     };
 
@@ -217,52 +205,6 @@ static void SWPerform(id wrap){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
-
-
-#pragma mark - debug log controller
-
-@interface SWDebugLogController : UIViewController
-@property (nonatomic, strong) UITextView *textView;
-@end
-
-@implementation SWDebugLogController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"调试日志";
-    self.view.backgroundColor = [UIColor whiteColor];
-
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"复制" style:UIBarButtonItemStylePlain target:self action:@selector(copyLog)];
-    // to be set after present
-
-    self.textView = [[UITextView alloc] initWithFrame:self.view.bounds];
-    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.textView.editable = NO;
-    self.textView.font = [UIFont systemFontOfSize:12];
-    self.textView.text = SWLogText();
-    self.textView.backgroundColor = [UIColor whiteColor];
-    [self.view addSubview:self.textView];
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    self.textView.frame = self.view.bounds;
-}
-
-- (void)close {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void)copyLog {
-    UIPasteboard *pb = [UIPasteboard generalPasteboard];
-    pb.string = SWLogText();
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已复制" message:@"日志已复制到剪贴板" preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
-@end
 
 #pragma mark - settings controller
 
@@ -456,11 +398,19 @@ static void SWPresentSettings(id fromVC) {
 
 %end
 
-// Some builds surface the open action on the receive controller; forward it.
-%hook WCRedEnvelopesReceiveControlLogic
+// PKC's real trigger: the receive home view refreshes its data, and the open
+// action is invoked on its delegate. Hook that refresh and do the same.
+%hook WCRedEnvelopesReceiveHomeView
 
-- (void)OnOpenRedEnvelopes {
+- (void)refreshViewWithData:(id)data {
     %orig;
+    if (!swOn() || !swAuto()) return;
+    @try {
+        id delegate = [self valueForKey:@"delegate"];
+        SWOpenFromDelegate(delegate);
+    } @catch (NSException *e) {
+        SWLog(@"refresh hook exception: %@", e);
+    }
 }
 
 %end
