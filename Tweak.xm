@@ -437,21 +437,20 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (!swOn() || !swAuto()) return;
     SWLog(@"refresh: self=%@", NSStringFromClass([self class]));
-    // Log every ivar name + class so we can find who actually implements the open action.
-    unsigned int n = 0;
-    Ivar *ivs = class_copyIvarList([self class], &n);
-    for (unsigned int i = 0; i < n; i++) {
-        const char *nm = ivar_getName(ivs[i]);
-        const char *tp = ivar_getTypeEncoding(ivs[i]);
-        SWLog(@"  ivar %s type %s", nm, tp ? tp : "?");
-        if (tp && tp[0] == '@') {
-            @try {
-                id v = [self valueForKey:[NSString stringWithUTF8String:nm]];
-                SWLog(@"    -> %@", v ? NSStringFromClass([v class]) : @"nil");
-            } @catch (NSException *e) { SWLog(@"    -> kvc error %@", e); }
-        }
+    id d = nil;
+    @try { d = [self valueForKey:@"m_delegate"]; } @catch (NSException *e) {}
+    if (!d) { SWLog(@"refresh: m_delegate nil"); return; }
+    SWLog(@"refresh: delegate=%@", NSStringFromClass([d class]));
+    SEL sel = NSSelectorFromString(@"WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:");
+    if ([d respondsToSelector:sel]) {
+        SWLog(@"calling delegate WCRedEnvelopesReceiveHomeViewOpenRedEnvelopes:");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [d performSelector:sel withObject:self];
+#pragma clang diagnostic pop
+    } else {
+        SWLog(@"delegate does not respond OpenRedEnvelopes:");
     }
-    if (ivs) free(ivs);
 }
 
 %end
