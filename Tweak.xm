@@ -795,9 +795,11 @@ static UIView *SWDCard(UIView *content) {
 }
 
 - (BOOL)isToggleKey:(NSString *)key {
-    static NSSet *keys = nil;
-    if (!keys) keys = [NSSet setWithArray:@[kReplyAfter, kAI, kVoice, kNoPrivate, kNoSelf, kNoConcurrent, kTitleFilter, kSenderFilter, kPopup, kForward, kKeepAlive]];
-    return [keys containsObject:key];
+    if (!key.length) return NO;
+    return [key isEqualToString:kReplyAfter] || [key isEqualToString:kAI] || [key isEqualToString:kVoice] ||
+           [key isEqualToString:kNoPrivate] || [key isEqualToString:kNoSelf] || [key isEqualToString:kNoConcurrent] ||
+           [key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter] || [key isEqualToString:kPopup] ||
+           [key isEqualToString:kForward] || [key isEqualToString:kKeepAlive];
 }
 - (BOOL)defaultForToggle:(NSString *)key {
     return ([key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter]);
