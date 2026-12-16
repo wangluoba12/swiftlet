@@ -159,7 +159,11 @@ static NSString *SWXMLValue(NSString *xml, NSString *tag){
     NSRange cr=[xml rangeOfString:close options:0 range:NSMakeRange(start, xml.length-start)];
     if(cr.location==NSNotFound) return nil;
     NSString *v=[xml substringWithRange:NSMakeRange(start, cr.location-start)];
-    return [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    v=[v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    // unwrap <![CDATA[ ... ]]>
+    if([v hasPrefix:@"<![CDATA["] && [v hasSuffix:@"]]>"] && v.length>12)
+        v=[v substringWithRange:NSMakeRange(9, v.length-12)];
+    return v;
 }
 
 static id SWService(NSString *name){
@@ -220,17 +224,22 @@ static void SWPerform(id wrap){
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
             if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
             id data=[[DC alloc] init];
-            NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
-                              @"nativeUrl":nativeUrl?:[NSNull null],
-                              @"sendId":sendId?:[NSNull null],
-                              @"msgType":@(innerMsgType),
-                              @"channelId":@(channelId)};
-            for(NSString *k in kv){
-                id v=kv[k]; if(!v || v==[NSNull null]) continue;
-                @try{ [data setValue:v forKey:k]; }@catch(__unused NSException *e){ SWLog(@"skip key %@",k); }
-            }
-            SEL setWrap=NSSelectorFromString(@"setM_oSelectedMessageWrap:");
-            if([data respondsToSelector:setWrap] && wrap) ((void(*)(id,SEL,id))objc_msgSend)(data,setWrap,wrap);
+            // set each field only when the class really has that setter
+            #define SWSET(KEY, VAL) do { \
+                SEL _s=NSSelectorFromString([@"set" stringByAppendingString:KEY]); \
+                if([data respondsToSelector:_s]) { \
+                    ((void(*)(id,SEL,id))objc_msgSend)(data,_s,(VAL)); \
+                    SWLog(@"set %@ ok", KEY); \
+                } else { SWLog(@"no setter %@", KEY); } \
+            } while(0)
+            if(wrap) SWSET(@"M_oSelectedMessageWrap", wrap);
+            if(nativeUrl) SWSET(@"NativeUrl", nativeUrl);
+            if(sendId) SWSET(@"SendId", sendId);
+            if(nativeUrl) SWSET(@"M_c2cNativeUrl", nativeUrl);
+            if(sendId) SWSET(@"M_nsPayMsgID", sendId);
+            SWSET(@"MsgType", @(innerMsgType));
+            SWSET(@"ChannelId", @(channelId));
+            #undef SWSET
             SWLog(@"controlData built: %@", NSStringFromClass([data class]));
 
             // 3. hand to the receive logic and start
@@ -524,19 +533,9 @@ static void SWPresentSettings(id fromVC) {
 // The real receive logic controller: hook its entry points to capture the
 // instance, then trigger the open action on it.
 // Silent mode: never present the envelope detail page on screen.
-%hook UIViewController
-- (void)presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
-    if (swOn() && swAuto()) {
-        NSString *cn = NSStringFromClass([vc class]);
-        if ([cn containsString:@"RedEnvelopes"] || [cn containsString:@"RedEnvelope"]) {
-            SWLog(@"suppressed present of %@", cn);
-            if (completion) completion();
-            return;
-        }
-    }
-    %orig;
-}
-%end
+// NOTE: do NOT block presentViewController globally - that also kills the
+// user's own manual taps. Silent claiming is handled in the home-view hooks.
+
 
 %hook WCRedEnvelopesReceiveControlLogic
 
