@@ -158,6 +158,21 @@ static BOOL SWIsTargetMessage(id wrap){
 // OnOpenRedEnvelopes, but it does have OnOpenRedEnvelopesRequest:Error: (a
 // network callback). Real open entry points live on WCRedEnvelopesLogicMgr /
 // WCRedEnvelopesControlMgr. Log what the instance actually exposes.
+// --- Replicated request flow (keys recovered from the reference dylib) ---
+// The reference builds a WCRedEnvelopesControlData with channelId / msgType /
+// nativeUrl / sendId, hands it to WCRedEnvelopesReceiveControlLogic, and then
+// reads m_lTotalAmount / m_lTotalNum / m_lRecAmount / m_lRecNum.
+static id SWService(NSString *name){
+    id center=nil;
+    @try{
+        Class C=NSClassFromString(@"MMServiceCenter");
+        if(C && [C respondsToSelector:NSSelectorFromString(@"defaultCenter")]) center=[C performSelector:NSSelectorFromString(@"defaultCenter")];
+        if(center && [center respondsToSelector:NSSelectorFromString(@"getService:")])
+            return [center performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(name)];
+    }@catch(__unused NSException *e){}
+    return nil;
+}
+
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
     SWLog(@"hit message: content=%@ sender=%@", SWContent(wrap) ?: @"", SWSender(wrap) ?: @"");
@@ -167,35 +182,64 @@ static void SWPerform(id wrap){
     if(SWHitAny(sender, swStr(kSenderKW))) return;
 
     void (^fire)(void) = ^{
-        // PKC path: the open action lives on the delegate of WCRedEnvelopesReceiveHomeView.
-        // Also keep the manager attempt as a fallback.
-        id mgr=SWSingleton(@"WCRedEnvelopesLogicMgr");
-        if(!mgr){
-            id cm=SWSingleton(@"CMessageMgr");
-            if(SWHas(cm,@"getService:")){
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-                mgr=[cm performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(@"WCRedEnvelopesLogicMgr")];
-#pragma clang diagnostic pop
+        @try{
+            // 1. pull the request fields out of the message (same keys the reference uses)
+            id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
+            NSString *nativeUrl=nil,*sendId=nil,*channelId=nil;
+            @try{
+                nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
+                sendId=[payItem valueForKey:@"m_nsPayMsgID"];
+                channelId=[payItem valueForKey:@"m_c2cNativeUrl"];
+            }@catch(__unused NSException *e){}
+            // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
+            if(!sendId && nativeUrl){
+                NSURLComponents *c=[NSURLComponents componentsWithString:nativeUrl];
+                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"]){ sendId=q.value; break; } }
             }
-        }
-        if(mgr){
-            SWLog(@"manager: %@", NSStringFromClass([mgr class]));
-            if(SWHas(mgr,@"OnOpenRedEnvelopes")){
-                SWLog(@"calling manager OnOpenRedEnvelopes");
-                SWCall0(mgr,@"OnOpenRedEnvelopes");
+            NSInteger msgType=49;
+            @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
+            SWLog(@"fields nativeUrl=%@ sendId=%@ msgType=%ld", nativeUrl?[@"..." stringByAppendingString:[nativeUrl substringFromIndex:MAX(0,(NSInteger)nativeUrl.length-40)]]:@"nil", sendId?:@"nil",(long)msgType);
+
+            // 2. build the control data exactly like the reference
+            Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
+            if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
+            id data=[[DC alloc] init];
+            NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
+                              @"nativeUrl":nativeUrl?:[NSNull null],
+                              @"sendId":sendId?:[NSNull null],
+                              @"channelId":@"channelId",
+                              @"msgType":@(msgType)};
+            for(NSString *k in kv){
+                id v=kv[k]; if(!v || v==[NSNull null]) continue;
+                @try{ [data setValue:v forKey:k]; }@catch(__unused NSException *e){ SWLog(@"skip key %@",k); }
             }
-        } else {
-            SWLog(@"manager not found (delegate path will fire)");
+            SEL setWrap=NSSelectorFromString(@"setM_oSelectedMessageWrap:");
+            if([data respondsToSelector:setWrap] && wrap) ((void(*)(id,SEL,id))objc_msgSend)(data,setWrap,wrap);
+            SWLog(@"controlData built: %@", NSStringFromClass([data class]));
+
+            // 3. hand to the receive logic and start
+            id logic=SWService(@"WCRedEnvelopesReceiveControlLogic");
+            if(!logic){
+                Class LC=NSClassFromString(@"WCRedEnvelopesReceiveControlLogic");
+                if(LC) logic=[[LC alloc] init];
+            }
+            if(!logic){ SWLog(@"receive logic unavailable"); return; }
+            SEL setD=NSSelectorFromString(@"setM_oControlData:");
+            if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
+            SEL initSel=NSSelectorFromString(@"initWithData:");
+            if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
+            SEL start=NSSelectorFromString(@"startLogic");
+            SWLog(@"logic=%@ responds startLogic=%d", NSStringFromClass([logic class]), (int)[logic respondsToSelector:start]);
+            if([logic respondsToSelector:start]) ((void(*)(id,SEL))objc_msgSend)(logic,start);
+            SWLog(@"request dispatched");
+        }@catch(NSException *e){
+            SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
     };
 
-    if(swMode()==1){
-        fire();
-    }else{
-        double d=swDelay();
-        if(d<0) d=0;
-        if(d>60) d=60;
+    if(swMode()==1){ fire(); }
+    else{
+        double d=swDelay(); if(d<0) d=0; if(d>60) d=60;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
