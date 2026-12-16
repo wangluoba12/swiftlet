@@ -481,18 +481,39 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)refreshViewWithData:(id)data {
     %orig;
-    if (!swOn() || !swAuto()) return;
-
-    // Silent mode: swallow the refresh so the envelope view never renders.
     if (swOn() && swAuto()) {
-        SWLog(@"refresh swallowed (silent)");
-        return;
-    }}
+        SWLog(@"refresh seen (silent mode: no UI action)");
+    }
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    if (swOn() && swAuto()) {
+        SWLog(@"home view attached to window -> hiding");
+        self.hidden = YES;
+        self.alpha = 0;
+    }
+}
 
 %end
 
 // The real receive logic controller: hook its entry points to capture the
 // instance, then trigger the open action on it.
+// Silent mode: never present the envelope detail page on screen.
+%hook UIViewController
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
+    if (swOn() && swAuto()) {
+        NSString *cn = NSStringFromClass([vc class]);
+        if ([cn containsString:@"RedEnvelopes"] || [cn containsString:@"RedEnvelope"]) {
+            SWLog(@"suppressed present of %@", cn);
+            if (completion) completion();
+            return;
+        }
+    }
+    %orig;
+}
+%end
+
 %hook WCRedEnvelopesReceiveControlLogic
 
 - (void)startLogic {
