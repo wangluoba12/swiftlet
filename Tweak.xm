@@ -104,6 +104,19 @@ static NSString *SWSender(id wrap){
     }
     return @"";
 }
+// Set while our own auto-claim flow is opening the envelope page. The view
+// hook uses this to hide only automatic pages, never the user's manual taps.
+static BOOL SWAutoClaiming(void) {
+    static volatile int64_t until = 0;
+    int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
+    return now < __atomic_load_n(&until, __ATOMIC_SEQ_CST);
+}
+static void SWMarkAutoClaiming(void) {
+    static volatile int64_t until = 0;
+    int64_t end = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000) + 2500;
+    __atomic_store_n(&until, end, __ATOMIC_SEQ_CST);
+}
+
 // KVC boxes WeChat's scalar message type. Unknown types must not trigger actions.
 static long long SWMessageType(id wrap){
     @try {
@@ -194,10 +207,12 @@ static void SWPerform(id wrap){
             if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
             SEL initSel=NSSelectorFromString(@"initWithData:");
             if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
-            SEL start=NSSelectorFromString(@"startLogic");
-            SWLog(@"logic=%@ responds startLogic=%d", NSStringFromClass([logic class]), (int)[logic respondsToSelector:start]);
-            if([logic respondsToSelector:start]) ((void(*)(id,SEL))objc_msgSend)(logic,start);
-            SWLog(@"request dispatched");
+            // The claim itself is performed by the button tap in the home-view
+            // hook (the only path proven to collect). Marking here keeps that
+            // page hidden; do not call startLogic a second time — a duplicate
+            // request is what produces "请求不成功".
+            SWMarkAutoClaiming();
+            SWLog(@"auto flow marked; waiting for envelope page");
         }@catch(NSException *e){
             SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
@@ -443,6 +458,18 @@ static void SWPresentSettings(id fromVC) {
 // The claim action lives on the envelope button. Tapping it runs WeChat's own
 // complete request chain. This is the path proven to actually collect.
 %hook WCRedEnvelopesReceiveHomeView
+
+- (void)didMoveToWindow {
+    %orig;
+    // Only hide the view that our own auto-claim flow caused to appear.
+    // Manual taps happen outside the auto window and stay fully visible.
+    if (SWAutoClaiming()) {
+        UIView *v = (UIView *)self;
+        v.hidden = YES;
+        v.alpha = 0;
+        SWLog(@"auto page hidden");
+    }
+}
 
 - (void)refreshViewWithData:(id)data {
     %orig;
