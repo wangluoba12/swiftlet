@@ -162,6 +162,7 @@ static BOOL SWIsTargetMessage(id wrap){
 // The reference builds a WCRedEnvelopesControlData with channelId / msgType /
 // nativeUrl / sendId, hands it to WCRedEnvelopesReceiveControlLogic, and then
 // reads m_lTotalAmount / m_lTotalNum / m_lRecAmount / m_lRecNum.
+extern "C" id objc_msgSend(id, SEL, ...) __attribute__((visibility("default")));
 static id SWService(NSString *name){
     id center=nil;
     @try{
