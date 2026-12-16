@@ -754,6 +754,8 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
 
 #pragma mark - 自动化功能（抢红包配置）
 
+static void SWShowDebugLog(id fromVC);
+
 @interface SWAutomationController : UITableViewController
 @end
 
