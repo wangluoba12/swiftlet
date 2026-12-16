@@ -14,7 +14,6 @@
 #import <stdarg.h>
 #import <mach-o/dyld.h>
 #include "SWMessageFilter.h"
-#include <ctype.h>
 
 #pragma mark - configuration (NSUserDefaults, suite)
 
@@ -105,6 +104,20 @@ static NSString *SWSender(id wrap){
     }
     return @"";
 }
+// Set while our own auto-claim flow is opening the envelope page. The view
+// hook uses this to hide only automatic pages, never the user's manual taps.
+// NOTE: both functions must share the SAME storage; separate statics silently
+// broke the marker and made every automatic page visible.
+static volatile int64_t SWAutoClaimUntil = 0;
+static BOOL SWAutoClaiming(void) {
+    int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
+    return now < __atomic_load_n(&SWAutoClaimUntil, __ATOMIC_SEQ_CST);
+}
+static void SWMarkAutoClaiming(void) {
+    int64_t end = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000) + 2500;
+    __atomic_store_n(&SWAutoClaimUntil, end, __ATOMIC_SEQ_CST);
+}
+
 // KVC boxes WeChat's scalar message type. Unknown types must not trigger actions.
 static long long SWMessageType(id wrap){
     @try {
@@ -169,127 +182,78 @@ static id SWService(NSString *name){
     return nil;
 }
 
-static NSString *SWXMLValue(NSString *xml, NSString *tag) {
-    if (!xml.length || !tag.length) return nil;
-    NSString *open = [NSString stringWithFormat:@"<%@>", tag];
-    NSRange r = [xml rangeOfString:open];
-    if (r.location == NSNotFound) return nil;
-    NSUInteger st = r.location + r.length;
-    NSString *close = [NSString stringWithFormat:@"</%@>", tag];
-    NSRange cr = [xml rangeOfString:close options:0 range:NSMakeRange(st, xml.length - st)];
-    if (cr.location == NSNotFound) return nil;
-    NSString *v = [xml substringWithRange:NSMakeRange(st, cr.location - st)];
-    v = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([v hasPrefix:@"<![CDATA["] && [v hasSuffix:@"]]>"] && v.length > 12)
-        v = [v substringWithRange:NSMakeRange(9, v.length - 12)];
-    return v;
-}
-
-static NSMutableDictionary *SWPending(void) {
-    static NSMutableDictionary *d = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ d = [NSMutableDictionary dictionary]; });
-    return d;
-}
-static NSMutableSet *SWDoneIds(void) {
-    static NSMutableSet *s = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [NSMutableSet set]; });
-    return s;
-}
-
-static NSString *SWExtractTiming(id response) {
-    @try {
-        id ret = [response valueForKey:@"retText"];
-        id buf = [ret valueForKey:@"buffer"];
-        if ([buf isKindOfClass:NSData.class]) {
-            const uint8_t *b = (const uint8_t *)[(NSData *)buf bytes];
-            NSUInteger n = [(NSData *)buf length];
-            for (NSUInteger i = 0; i + 32 <= n; i++) {
-                BOOL ok = YES;
-                for (NSUInteger j = 0; j < 32; j++) {
-                    if (!isxdigit((int)b[i + j])) { ok = NO; break; }
-                }
-                if (ok) return [[NSString alloc] initWithBytes:b + i length:32 encoding:NSASCIIStringEncoding];
-            }
-        }
-        id t = [response valueForKey:@"timingIdentifier"];
-        if ([t isKindOfClass:NSString.class]) return t;
-    } @catch (NSException *e) {}
-    return nil;
-}
-
-static void SWDirectClaim(NSString *sendId, NSDictionary *info, NSString *timing) {
-    id mgr = SWService(@"WCRedEnvelopesLogicMgr");
-    SEL pre = NSSelectorFromString(@"GetHongbaoBusinessRequest:CMDID:OutputType:");
-    if (!mgr || ![mgr respondsToSelector:pre]) { SWLog(@"CAP direct: LogicMgr unavailable"); return; }
-    NSDictionary *claim = @{
-        @"nativeUrl": info[@"nativeUrl"] ?: @"",
-        @"sendId": sendId ?: @"",
-        @"msgType": @1,
-        @"channelId": @1,
-        @"sessionUserName": info[@"sender"] ?: @"",
-        @"timingIdentifier": timing ?: @"",
-        @"inWay": @0
-    };
-    ((id (*)(id, SEL, id, unsigned int, unsigned int))objc_msgSend)(mgr, pre, claim, 4, 1);
-    SWLog(@"CAP direct CMD4 sent sendId=%@ timing=len=%lu", sendId, (unsigned long)timing.length);
-}
-
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
-    NSString *content = SWContent(wrap) ?: @"";
-    NSString *sender = SWSender(wrap) ?: @"";
-    if (SWHitAny(content, swStr(kTitleKW))) return;
-    if (SWHitAny(sender, swStr(kSenderKW))) return;
+    SWLog(@"candidate incoming message");
+    NSString *content=SWContent(wrap) ?: @"";
+    NSString *sender=SWSender(wrap) ?: @"";
+    if(SWHitAny(content, swStr(kTitleKW))) return;
+    if(SWHitAny(sender, swStr(kSenderKW))) return;
 
     void (^fire)(void) = ^{
-        @try {
-            NSString *nativeUrl = SWXMLValue(content, @"nativeurl");
-            NSString *sendId = SWXMLValue(content, @"paymsgid");
-            if (!sendId && nativeUrl) {
-                NSURLComponents *c = [NSURLComponents componentsWithString:nativeUrl];
-                for (NSURLQueryItem *q in c.queryItems) {
-                    if ([q.name isEqualToString:@"sendid"] || [q.name isEqualToString:@"paymsgid"]) { sendId = q.value; break; }
-                }
+        @try{
+            // 1. pull the request fields out of the message (same keys the reference uses)
+            id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
+            NSString *nativeUrl=nil,*sendId=nil;
+            @try{
+                nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
+                sendId=[payItem valueForKey:@"m_nsPayMsgID"];
+            }@catch(__unused NSException *e){}
+            // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
+            if(!sendId && nativeUrl){
+                NSURLComponents *c=[NSURLComponents componentsWithString:nativeUrl];
+                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"]){ sendId=q.value; break; } }
             }
-            if (!nativeUrl.length || !sendId.length) { SWLog(@"CAP direct skip: no nativeUrl/sendId"); return; }
-            @synchronized(SWDoneIds()) {
-                if ([SWDoneIds() containsObject:sendId]) { SWLog(@"CAP direct skip duplicate"); return; }
-                [SWDoneIds() addObject:sendId];
+            NSInteger msgType=49;
+            @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
+            SWLog(@"CAP parse msgType=%ld nativeUrl=%@ sendId=%@ sender=%@", (long)msgType,
+                  nativeUrl.length ? @"yes" : @"nil", sendId ?: @"nil", sender.length ? @"yes" : @"nil");
+            Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
+            if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
+            id data=[[DC alloc] init];
+            NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
+                              @"nativeUrl":nativeUrl?:[NSNull null],
+                              @"sendId":sendId?:[NSNull null],
+                              @"channelId":@"channelId",
+                              @"msgType":@(msgType)};
+            for(NSString *k in kv){
+                id v=kv[k]; if(!v || v==[NSNull null]) continue;
+                @try{ [data setValue:v forKey:k]; }@catch(__unused NSException *e){ SWLog(@"skip key %@",k); }
             }
-            @synchronized(SWPending()) {
-                [SWPending() setObject:@{@"nativeUrl":nativeUrl, @"sender":sender ?: @""} forKey:sendId];
-            }
+            SEL setWrap=NSSelectorFromString(@"setM_oSelectedMessageWrap:");
+            if([data respondsToSelector:setWrap] && wrap) ((void(*)(id,SEL,id))objc_msgSend)(data,setWrap,wrap);
+            SWLog(@"CAP controlData class=%@ keys=%@", NSStringFromClass([data class]), SWSafeKeys(data));
 
-            NSString *innerType = SWXMLValue(content, @"msgtype") ?: @"1";
-            NSString *channel = SWXMLValue(content, @"channelid") ?: @"1";
-            NSDictionary *req = @{
-                @"nativeUrl": nativeUrl,
-                @"sendId": sendId,
-                @"msgType": @([innerType integerValue]),
-                @"channelId": @([channel integerValue]),
-                @"sessionUserName": sender ?: @"",
-                @"group_name": sender ?: @"",
-                @"agreeDuty": @0,
-                @"inWay": @0
-            };
-            id mgr = SWService(@"WCRedEnvelopesLogicMgr");
-            SEL pre = NSSelectorFromString(@"GetHongbaoBusinessRequest:CMDID:OutputType:");
-            SWLog(@"CAP direct CMD3 mgr=%@ responds=%d sendId=%@", mgr ? NSStringFromClass([mgr class]) : @"nil",
-                  (int)(mgr && [mgr respondsToSelector:pre]), sendId);
-            if (mgr && [mgr respondsToSelector:pre]) {
-                ((id (*)(id, SEL, id, unsigned int, unsigned int))objc_msgSend)(mgr, pre, req, 3, 1);
-                SWLog(@"CAP direct CMD3 sent");
+            // 3. hand to the receive logic and start
+            id logic=SWService(@"WCRedEnvelopesReceiveControlLogic");
+            if(!logic){
+                Class LC=NSClassFromString(@"WCRedEnvelopesReceiveControlLogic");
+                if(LC) logic=[[LC alloc] init];
             }
-        } @catch (NSException *e) {
-            SWLog(@"CAP direct exception %@ %@", NSStringFromClass([e class]), e.reason);
+            if(!logic){ SWLog(@"receive logic unavailable"); return; }
+            SEL setD=NSSelectorFromString(@"setM_oControlData:");
+            if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
+            SEL initSel=NSSelectorFromString(@"initWithData:");
+            if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
+            // startLogic opens the envelope page, which is what makes the
+            // "拆" button exist for the tap hook. Mark auto first so that page
+            // is hidden immediately; the 10000-receipt filter prevents the
+            // duplicate request that used to show "请求不成功".
+            SWMarkAutoClaiming();
+            SEL start=NSSelectorFromString(@"startLogic");
+            if([logic respondsToSelector:start]){
+                ((void(*)(id,SEL))objc_msgSend)(logic,start);
+                SWLog(@"CAP startLogic returned");
+            }
+        }@catch(NSException *e){
+            SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
     };
-    if (swMode() == 1) { fire(); }
-    else {
-        double d = swDelay(); if (d < 0) d = 0; if (d > 60) d = 60;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
+
+    if(swMode()==1){ fire(); }
+    else{
+        double d=swDelay(); if(d<0) d=0; if(d>60) d=60;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
 
@@ -505,52 +469,147 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)AsyncOnPreAddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
-    SWLog(@"CAP msg hook msgType=%lld", SWMessageType(wrap));
-    if (SWIsTargetMessage(wrap)) SWPerform(wrap);
+    SWLog(@"AsyncOnPreAddMsg msgType=%lld", SWMessageType(wrap));
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
+
 - (void)AddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
-    if (SWIsTargetMessage(wrap)) SWPerform(wrap);
+    SWLog(@"AddMsg msgType=%lld", SWMessageType(wrap));
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
+
 - (void)onNewSyncNotAddDBMessage:(id)wrap {
     %orig;
-    if (SWIsTargetMessage(wrap)) SWPerform(wrap);
+    SWLog(@"onNewSyncNotAddDBMessage msgType=%lld", SWMessageType(wrap));
+    if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
+
+%end
+
+// PKC-style receive view flow: the receive home view is created hidden before
+// it can appear; refreshViewWithData then triggers the open action directly.
+%hook WCRedEnvelopesReceiveHomeView
+
+- (id)initWithFrame:(CGRect)frame andData:(id)data delegate:(id)delegate {
+    id v = %orig;
+    if (v && swOn() && swAuto() && SWAutoClaiming()) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(v, NSSelectorFromString(@"setHidden:"), YES);
+        ((void (*)(id, SEL, double))objc_msgSend)(v, NSSelectorFromString(@"setAlpha:"), 0.0);
+        SWLog(@"CAP home init hidden");
+    }
+    return v;
+}
+
+- (void)refreshViewWithData:(id)data {
+    SWLog(@"CAP home refresh data=%@ auto=%d", SWSafeKeys(data), (int)(swOn() && swAuto()));
+    if (swOn() && swAuto() && SWAutoClaiming()) {
+        @try {
+            id base = nil;
+            if ([data isKindOfClass:NSDictionary.class]) {
+                base = [(NSDictionary *)data objectForKey:@"m_structDicRedEnvelopesBaseInfo"] ?: data;
+            } else {
+                base = [data valueForKey:@"m_structDicRedEnvelopesBaseInfo"];
+            }
+            id st = nil;
+            if (base && [base isKindOfClass:NSDictionary.class]) st = [(NSDictionary *)base objectForKey:@"hbStatus"];
+            else if (base) st = [base valueForKey:@"hbStatus"];
+            int hbStatus = st ? [st intValue] : -1;
+            SWLog(@"CAP home hbStatus=%d", hbStatus);
+            if (hbStatus >= 6 && hbStatus <= 9) {
+                SEL onOpen = NSSelectorFromString(@"OnOpenRedEnvelopes");
+                if ([self respondsToSelector:onOpen]) {
+                    ((void (*)(id, SEL))objc_msgSend)(self, onOpen);
+                    SWLog(@"CAP OnOpenRedEnvelopes called");
+                } else {
+                    UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
+                    if (btn) {
+                        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+                        SWLog(@"CAP fallback tap");
+                    } else {
+                        SWLog(@"CAP open action unavailable");
+                    }
+                }
+                SEL rm = NSSelectorFromString(@"removeView");
+                if ([self respondsToSelector:rm]) ((void (*)(id, SEL))objc_msgSend)(self, rm);
+            }
+        } @catch (NSException *e) {
+            SWLog(@"CAP home refresh exception %@", e.reason);
+        }
+    }
+    %orig;
+}
+
+%end
+
+// The real receive logic controller: hook its entry points to capture the
+// instance, then trigger the open action on it.
+%hook WCRedEnvelopesReceiveControlLogic
+
+- (void)startLogic {
+    SWLog(@"CAP startLogic entered");
+    %orig;
+}
+
+- (void)setRedEnvelopesDetailView:(id)view {
+    SWLog(@"CAP setRedEnvelopesDetailView");
+    %orig;
+}
+
+- (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
+    SWLog(@"CAP OnReceiverQuery response=%@ err=%@ sendId=%@ timing=%@ user=%@ status=%@",
+          SWSafeKeys(response), err ? @"yes" : @"none",
+          SWSafeField(response, @"sendId"),
+          SWSafeField(response, @"timingIdentifier"),
+          SWSafeField(response, @"sendUserName"),
+          SWSafeField(response, @"receiveStatus"));
+    %orig;
+}
+
+- (void)OnQueryRedEnvelopesDetailRequest:(id)response Error:(id)err {
+    SWLog(@"CAP OnQueryDetail response=%@ err=%@ sendId=%@ timing=%@",
+          SWSafeKeys(response), err ? @"yes" : @"none",
+          SWSafeField(response, @"sendId"), SWSafeField(response, @"timingIdentifier"));
+    %orig;
+}
+
+- (void)OpenRedEnvelopesRequest:(id)req {
+    SWLog(@"CAP OpenRedEnvelopesRequest keys=%@ sendId=%@ timing=%@",
+          SWSafeKeys(req), SWSafeField(req, @"sendId"), SWSafeField(req, @"timingIdentifier"));
+    %orig;
+}
+
+- (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
+    SWLog(@"CAP OnOpenRed result err=%@ keys=%@ status=%@",
+          err ? @"yes" : @"none", SWSafeKeys(req), SWSafeField(req, @"hbStatus"));
+    %orig;
+}
+
 %end
 
 %hook WCRedEnvelopesLogicMgr
 
 - (id)GetHongbaoBusinessRequest:(id)req CMDID:(unsigned int)cmdid OutputType:(unsigned int)outType {
-    SWLog(@"CAP GetHongbao CMDID=%u out=%u keys=%@", cmdid, outType, SWSafeKeys(req));
+    SWLog(@"CAP GetHongbaoBusinessRequest CMDID=%u out=%u keys=%@ sendId=%@ timing=%@",
+          cmdid, outType, SWSafeKeys(req),
+          SWSafeField(req, @"sendId"), SWSafeField(req, @"timingIdentifier"));
     id r = %orig;
-    SWLog(@"CAP GetHongbao result keys=%@", SWSafeKeys(r));
+    SWLog(@"CAP GetHongbaoBusinessRequest result keys=%@", SWSafeKeys(r));
     return r;
 }
 
+- (void)QueryRedEnvelopesDetailRequest:(id)req {
+    SWLog(@"CAP QueryRedEnvelopesDetailRequest keys=%@ sendId=%@", SWSafeKeys(req), SWSafeField(req, @"sendId"));
+    %orig;
+}
+
 - (void)OnWCToHongbaoCommonResponse:(id)response Request:(id)request {
-    SWLog(@"CAP OnWC response=%@ respKeys=%@", SWSafeKeys(response), SWSafeKeys(response));
-    SWLog(@"CAP OnWC token=%@", SWExtractTiming(response) ? @"yes" : @"no");
-    %orig;
-    if (!swOn() || !swAuto()) return;
-    NSString *timing = SWExtractTiming(response);
-    if (!timing) return;
-    NSDictionary *info = nil; NSString *sendId = nil;
-    @synchronized(SWPending()) {
-        if (SWPending().count == 0) return;
-        sendId = SWPending().allKeys.firstObject;
-        info = [SWPending() objectForKey:sendId];
-        [SWPending() removeObjectForKey:sendId];
-    }
-    SWDirectClaim(sendId, info, timing);
-}
-%end
-
-%hook WCRedEnvelopesReceiveControlLogic
-
-- (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
-    SWLog(@"CAP OnOpenRed result err=%@ status=%@", err ? @"yes" : @"none", SWSafeField(req, @"hbStatus"));
+    SWLog(@"CAP OnWCToHongbaoCommonResponse resp=%@ req=%@ sendId=%@ timing=%@",
+          SWSafeKeys(response), SWSafeKeys(request),
+          SWSafeField(response, @"sendId"), SWSafeField(response, @"timingIdentifier"));
     %orig;
 }
+
 %end
 
 %ctor {
