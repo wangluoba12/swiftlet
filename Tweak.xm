@@ -505,10 +505,14 @@ static void SWPerform(id wrap){
     SWClaimStartedAt = CFAbsoluteTimeGetCurrent();
     SWBeginBackgroundTask();
     SWLog(@"CAP timer start appState=%ld", (long)[UIApplication sharedApplication].applicationState);
-    if(swMode()==1){
-        dispatch_async(dispatch_get_main_queue(), fire);
+    double d = swDelay(); if (d < 0) d = 0; if (d > 60) d = 60;
+    if (d <= 0 || swMode() == 1) {
+        if ([NSThread isMainThread]) {
+            fire();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), fire);
+        }
     } else {
-        double d=swDelay(); if(d<0) d=0; if(d>60) d=60;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
 }
