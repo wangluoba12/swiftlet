@@ -148,6 +148,20 @@ static BOOL SWIsTargetMessage(id wrap){
 // The reference builds a WCRedEnvelopesControlData with channelId / msgType /
 // nativeUrl / sendId, hands it to WCRedEnvelopesReceiveControlLogic, and then
 // reads m_lTotalAmount / m_lTotalNum / m_lRecAmount / m_lRecNum.
+// Extract the text of the first <tag>...</tag> in the message XML.
+static NSString *SWXMLValue(NSString *xml, NSString *tag){
+    if(!xml.length || !tag.length) return nil;
+    NSString *open=[NSString stringWithFormat:@"<%@>", tag];
+    NSRange r=[xml rangeOfString:open];
+    if(r.location==NSNotFound) return nil;
+    NSUInteger start=r.location+r.length;
+    NSString *close=[NSString stringWithFormat:@"</%@>", tag];
+    NSRange cr=[xml rangeOfString:close options:0 range:NSMakeRange(start, xml.length-start)];
+    if(cr.location==NSNotFound) return nil;
+    NSString *v=[xml substringWithRange:NSMakeRange(start, cr.location-start)];
+    return [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
 static id SWService(NSString *name){
     id center=nil;
     @try{
@@ -178,21 +192,29 @@ static void SWPerform(id wrap){
 
     void (^fire)(void) = ^{
         @try{
-            // 1. pull the request fields out of the message (same keys the reference uses)
-            id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
+            // 1. The real request fields live in the message body XML (<wcpayinfo>).
+            //    m_oWCPayInfoItem is nil for these messages, so parse the XML text.
+            NSString *xml = SWContent(wrap) ?: @"";
             NSString *nativeUrl=nil,*sendId=nil;
-            @try{
-                nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
-                sendId=[payItem valueForKey:@"m_nsPayMsgID"];
-            }@catch(__unused NSException *e){}
-            // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
+            NSInteger innerMsgType=1, channelId=1;
+            nativeUrl = SWXMLValue(xml, @"nativeurl");
+            if(!nativeUrl){
+                id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
+                @try{ nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"]; }@catch(__unused NSException *e){}
+            }
+            sendId = SWXMLValue(xml, @"paymsgid");
+            NSString *mt = SWXMLValue(xml, @"msgtype");
+            if(mt) innerMsgType = [mt integerValue];
+            NSString *ch = SWXMLValue(xml, @"channelid");
+            if(ch) channelId = [ch integerValue];
             if(!sendId && nativeUrl){
                 NSURLComponents *c=[NSURLComponents componentsWithString:nativeUrl];
-                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"]){ sendId=q.value; break; } }
+                for(NSURLQueryItem *q in c.queryItems){
+                    if([q.name isEqualToString:@"sendid"]){ sendId=q.value; break; }
+                }
             }
-            NSInteger msgType=49;
-            @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
-            SWLog(@"fields nativeUrl=%@ sendId=%@ msgType=%ld", nativeUrl?[@"..." stringByAppendingString:[nativeUrl substringFromIndex:MAX(0,(NSInteger)nativeUrl.length-40)]]:@"nil", sendId?:@"nil",(long)msgType);
+            SWLog(@"fields nativeUrl=%ld chars sendId=%@ innerMsgType=%ld channelId=%ld",
+                  (long)nativeUrl.length, sendId?:@"nil", (long)innerMsgType, (long)channelId);
 
             // 2. build the control data exactly like the reference
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
@@ -201,7 +223,8 @@ static void SWPerform(id wrap){
             NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
                               @"nativeUrl":nativeUrl?:[NSNull null],
                               @"sendId":sendId?:[NSNull null],
-                              @"msgType":@(msgType)};
+                              @"msgType":@(innerMsgType),
+                              @"channelId":@(channelId)};
             for(NSString *k in kv){
                 id v=kv[k]; if(!v || v==[NSNull null]) continue;
                 @try{ [data setValue:v forKey:k]; }@catch(__unused NSException *e){ SWLog(@"skip key %@",k); }
