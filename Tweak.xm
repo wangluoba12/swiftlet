@@ -189,6 +189,40 @@ static NSString *SWSafeField(id obj, NSString *key) {
 
 // Conservative filter for the observed incoming message shape; other message
 // types are deliberately left to WeChat until their structure is established.
+static NSString *SWValueString(id obj, NSString *key) {
+    if (!obj || !key) return nil;
+    @try {
+        id v = nil;
+        if ([obj isKindOfClass:NSDictionary.class]) v = [(NSDictionary *)obj objectForKey:key];
+        else v = [obj valueForKey:key];
+        return [v isKindOfClass:NSString.class] ? (NSString *)v : nil;
+    } @catch (NSException *e) { return nil; }
+}
+
+static NSMutableDictionary *SWResultSeen(void) {
+    static NSMutableDictionary *d = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ d = [NSMutableDictionary dictionary]; });
+    return d;
+}
+
+static BOOL SWIsDuplicateResult(id req) {
+    NSString *sid = SWValueString(req, @"sendId");
+    if (!sid.length) sid = SWValueString(req, @"receiveId");
+    if (!sid.length) return NO;
+    double now = [[NSDate date] timeIntervalSince1970];
+    @synchronized(SWResultSeen()) {
+        NSMutableDictionary *seen = SWResultSeen();
+        NSNumber *last = seen[sid];
+        if (last && (now - [last doubleValue]) < 30.0) return YES;
+        for (NSString *k in seen.allKeys) {
+            if ((now - [seen[k] doubleValue]) > 120.0) [seen removeObjectForKey:k];
+        }
+        seen[sid] = @(now);
+    }
+    return NO;
+}
+
 static BOOL SWIsTargetMessage(id wrap){
     if (!wrap) return NO;
     NSString *content = SWContent(wrap);
@@ -1009,6 +1043,11 @@ static void SWPresentSettings(id fromVC) {
 }
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
+    if (SWIsDuplicateResult(req)) {
+        SWLog(@"CAP duplicate result ignored sendId=%@", SWSafeField(req, @"sendId"));
+        %orig;
+        return;
+    }
     double elapsed = 0.0;
     if (SWClaimStartedAt > 0.0) {
         elapsed = CFAbsoluteTimeGetCurrent() - SWClaimStartedAt;
