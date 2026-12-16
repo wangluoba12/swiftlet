@@ -553,7 +553,19 @@ static void SWPresentSettings(id fromVC) {
 }
 
 - (void)setRedEnvelopesDetailView:(id)view {
-    SWLog(@"CAP setRedEnvelopesDetailView");
+    BOOL autoFlow = swOn() && swAuto() && SWAutoClaiming();
+    SWLog(@"CAP setRedEnvelopesDetailView auto=%d view=%@", (int)autoFlow, SWSafeKeys(view));
+    if (autoFlow) {
+        // The claim already succeeded; suppress the amount-detail page that
+        // WeChat would otherwise show after OnOpenRedEnvelopesRequest.
+        SWLog(@"CAP detail view suppressed");
+        if ([view isKindOfClass:UIView.class]) {
+            UIView *v = (UIView *)view;
+            v.hidden = YES;
+            v.alpha = 0;
+        }
+        return;
+    }
     %orig;
 }
 
