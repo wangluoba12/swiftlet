@@ -223,34 +223,51 @@ static NSString *SWKVCString(id obj, NSArray *keys) {
     return nil;
 }
 
-static id SWInvokeTwoInts(id obj, SEL sel, long long a, long long b) {
+static id SWInvokeContactMethod(id obj, SEL sel, long long a, long long b) {
     if (!obj || ![obj respondsToSelector:sel]) return nil;
     NSMethodSignature *sig = [obj methodSignatureForSelector:sel];
-    if (!sig || [sig numberOfArguments] < 4) return nil;
-    const char *rt = [sig methodReturnType];
-    const char *t2 = [sig getArgumentTypeAtIndex:2];
-    const char *t3 = [sig getArgumentTypeAtIndex:3];
-    if (!rt || rt[0] != '@' || t2[0] == '@' || t3[0] == '@') return nil;
+    if (!sig || [sig numberOfArguments] < 3) return nil;
     NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
     [inv setTarget:obj];
     [inv setSelector:sel];
-    [inv setArgument:&a atIndex:2];
-    [inv setArgument:&b atIndex:3];
+    NSMutableArray *outArray = [NSMutableArray array];
+    BOOL usedOut = NO;
+    for (NSUInteger idx = 2; idx < [sig numberOfArguments]; idx++) {
+        const char *t = [sig getArgumentTypeAtIndex:idx];
+        if (t && t[0] == '@') {
+            id arg = outArray;
+            [inv setArgument:&arg atIndex:idx];
+            usedOut = YES;
+        } else {
+            long long v = (idx == 2 ? a : b);
+            [inv setArgument:&v atIndex:idx];
+        }
+    }
     [inv invoke];
-    id ret = nil;
-    [inv getReturnValue:&ret];
-    return ret;
+    const char *rt = [sig methodReturnType];
+    if (rt && rt[0] == '@') {
+        id ret = nil;
+        [inv getReturnValue:&ret];
+        return ret;
+    }
+    if (usedOut) return outArray;
+    return nil;
 }
 
 static void SWAddContactItems(id array, NSMutableDictionary *map) {
     if (![array isKindOfClass:NSArray.class]) return;
     for (id item in (NSArray *)array) {
-        NSString *uid = SWKVCString(item, @[@"userName", @"m_nsUserName"]);
+        NSString *uid = nil;
+        if ([item isKindOfClass:NSString.class]) {
+            uid = (NSString *)item;
+        } else {
+            uid = SWKVCString(item, @[@"userName", @"m_nsUserName"]);
+        }
         if (!uid.length) continue;
-        NSString *name = SWKVCString(item, @[@"m_nsRemark", @"m_nsNickName", @"nickName", @"remark", @"m_nsAlias"]);
+        NSString *name = [item isKindOfClass:NSString.class] ? uid : SWKVCString(item, @[@"m_nsRemark", @"m_nsNickName", @"nickName", @"remark", @"m_nsAlias"]);
         if (!name.length) name = uid;
         BOOL group = [uid rangeOfString:@"@chatroom"].location != NSNotFound;
-        if (!group) {
+        if (!group && ![item isKindOfClass:NSString.class]) {
             @try { id st = [item valueForKey:@"m_uiChatRoomStatus"]; if (st && [st intValue] > 0) group = YES; } @catch (NSException *e) {}
         }
         map[uid] = @{@"id": uid, @"name": name, @"group": @(group)};
@@ -260,6 +277,7 @@ static void SWAddContactItems(id array, NSMutableDictionary *map) {
 static NSArray *SWLoadContacts(void) {
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     NSArray *services = @[@"CContactMgr", @"NewContactDB", @"CContactDB"];
+    NSArray *sels = @[@"getAllContactList:listType:", @"getAllContactNoExtInfoList:listType:", @"getContactListByTypeExt:listType:", @"getAllUserName:"];
     for (NSString *clsName in services) {
         id svc = SWService(clsName);
         if (!svc) {
@@ -267,17 +285,19 @@ static NSArray *SWLoadContacts(void) {
             if (c) svc = [[c alloc] init];
         }
         if (!svc) continue;
-        NSArray *sels = @[@"getContactListByTypeExt:listType:", @"getAllContactList:listType:", @"getAllContactNoExtInfoList:listType:"];
         for (NSString *selName in sels) {
             SEL sel = NSSelectorFromString(selName);
             if (![svc respondsToSelector:sel]) continue;
             for (int a = 0; a < 3; a++) {
-                for (int b = 0; b < 3; b++) {
-                    id arr = SWInvokeTwoInts(svc, sel, a, b);
-                    SWAddContactItems(arr, map);
+                for (int b = 0; b < 4; b++) {
+                    id arr = SWInvokeContactMethod(svc, sel, a, b);
+                    if ([arr isKindOfClass:NSArray.class] && [(NSArray *)arr count]) {
+                        SWAddContactItems(arr, map);
+                    }
                 }
             }
         }
+        if (map.count > 0) break;
     }
     NSArray *items = [map.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y){
         BOOL gx = [x[@"group"] boolValue], gy = [y[@"group"] boolValue];
