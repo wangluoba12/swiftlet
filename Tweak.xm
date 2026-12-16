@@ -23,14 +23,15 @@ static NSString * const kAuto    = @"swiftlet_auto";        // BOOL, default YES
 static NSString * const kMode    = @"swiftlet_mode";        // NSInteger 0/1
 static NSString * const kDelay   = @"swiftlet_delay";       // double seconds
 static NSString * const kTitleKW = @"swiftlet_title_kw";    // pipe separated
-static NSString * const kSenderKW= @"swiftlet_sender_kw";   // pipe separated wxid
+static NSString * const kSenderKW= @"swiftlet_sender_kw";   // pipe separated selected ids
+static NSString * const kKwMode  = @"swiftlet_keyword_mode";  // 0=不抢, 1=只抢
 
 static NSUserDefaults *SWDefaults(void) {
     static NSUserDefaults *d = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         d = [[NSUserDefaults alloc] initWithSuiteName:kSuite] ?: [NSUserDefaults standardUserDefaults];
-        [d registerDefaults:@{kOn:@YES, kAuto:@YES, kMode:@0, kDelay:@0.0}];
+        [d registerDefaults:@{kOn:@YES, kAuto:@YES, kMode:@0, kDelay:@0.0, kKwMode:@0}];
     });
     return d;
 }
@@ -38,6 +39,7 @@ static BOOL swOn(void){ id v=[SWDefaults() objectForKey:kOn]; return v?[v boolVa
 static BOOL swAuto(void){ id v=[SWDefaults() objectForKey:kAuto]; return v?[v boolValue]:YES; }
 static NSInteger swMode(void){ id v=[SWDefaults() objectForKey:kMode]; return v?[v integerValue]:0; }
 static double swDelay(void){ id v=[SWDefaults() objectForKey:kDelay]; return v?[v doubleValue]:0.0; }
+static NSInteger swKeywordMode(void){ id v=[SWDefaults() objectForKey:kKwMode]; return v?[v integerValue]:0; }
 static NSString* swStr(NSString*k){ return [SWDefaults() stringForKey:k] ?: @""; }
 
 static BOOL SWHitAny(NSString *text, NSString *pipe){
@@ -45,6 +47,15 @@ static BOOL SWHitAny(NSString *text, NSString *pipe){
     for(NSString *raw in [pipe componentsSeparatedByString:@"|"]){
         NSString *t=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if(t.length && [text rangeOfString:t].location!=NSNotFound) return YES;
+    }
+    return NO;
+}
+
+static BOOL SWMatchesAnyID(NSString *text, NSString *pipe){
+    if(text.length==0 || pipe.length==0) return NO;
+    for(NSString *raw in [pipe componentsSeparatedByString:@"|"]){
+        NSString *t=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if(t.length && [text isEqualToString:t]) return YES;
     }
     return NO;
 }
@@ -182,13 +193,167 @@ static id SWService(NSString *name){
     return nil;
 }
 
+static NSString *SWKVCString(id obj, NSArray *keys) {
+    for (NSString *k in keys) {
+        @try {
+            id v = [obj valueForKey:k];
+            if ([v isKindOfClass:NSString.class] && [(NSString *)v length]) return v;
+        } @catch (NSException *e) {}
+    }
+    return nil;
+}
+
+static id SWInvokeTwoInts(id obj, SEL sel, long long a, long long b) {
+    if (!obj || ![obj respondsToSelector:sel]) return nil;
+    NSMethodSignature *sig = [obj methodSignatureForSelector:sel];
+    if (!sig || [sig numberOfArguments] < 4) return nil;
+    const char *rt = [sig methodReturnType];
+    const char *t2 = [sig getArgumentTypeAtIndex:2];
+    const char *t3 = [sig getArgumentTypeAtIndex:3];
+    if (!rt || rt[0] != '@' || t2[0] == '@' || t3[0] == '@') return nil;
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    [inv setTarget:obj];
+    [inv setSelector:sel];
+    [inv setArgument:&a atIndex:2];
+    [inv setArgument:&b atIndex:3];
+    [inv invoke];
+    id ret = nil;
+    [inv getReturnValue:&ret];
+    return ret;
+}
+
+static void SWAddContactItems(id array, NSMutableDictionary *map) {
+    if (![array isKindOfClass:NSArray.class]) return;
+    for (id item in (NSArray *)array) {
+        NSString *uid = SWKVCString(item, @[@"userName", @"m_nsUserName"]);
+        if (!uid.length) continue;
+        NSString *name = SWKVCString(item, @[@"m_nsRemark", @"m_nsNickName", @"nickName", @"remark", @"m_nsAlias"]);
+        if (!name.length) name = uid;
+        BOOL group = [uid rangeOfString:@"@chatroom"].location != NSNotFound;
+        if (!group) {
+            @try { id st = [item valueForKey:@"m_uiChatRoomStatus"]; if (st && [st intValue] > 0) group = YES; } @catch (NSException *e) {}
+        }
+        map[uid] = @{@"id": uid, @"name": name, @"group": @(group)};
+    }
+}
+
+static NSArray *SWLoadContacts(void) {
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSArray *services = @[@"CContactMgr", @"NewContactDB", @"CContactDB"];
+    for (NSString *clsName in services) {
+        id svc = SWService(clsName);
+        if (!svc) {
+            Class c = NSClassFromString(clsName);
+            if (c) svc = [[c alloc] init];
+        }
+        if (!svc) continue;
+        NSArray *sels = @[@"getContactListByTypeExt:listType:", @"getAllContactList:listType:", @"getAllContactNoExtInfoList:listType:"];
+        for (NSString *selName in sels) {
+            SEL sel = NSSelectorFromString(selName);
+            if (![svc respondsToSelector:sel]) continue;
+            for (int a = 0; a < 3; a++) {
+                for (int b = 0; b < 3; b++) {
+                    id arr = SWInvokeTwoInts(svc, sel, a, b);
+                    SWAddContactItems(arr, map);
+                }
+            }
+        }
+    }
+    NSArray *items = [map.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y){
+        BOOL gx = [x[@"group"] boolValue], gy = [y[@"group"] boolValue];
+        if (gx != gy) return gx ? NSOrderedAscending : NSOrderedDescending;
+        return [x[@"name"] localizedCaseInsensitiveCompare:y[@"name"]];
+    }];
+    SWLog(@"CAP contacts loaded=%lu", (unsigned long)items.count);
+    return items;
+}
+
+static NSString *SWSenderSelectionSummary(void) {
+    NSString *raw = swStr(kSenderKW);
+    if (!raw.length) return @"全部";
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *x in [raw componentsSeparatedByString:@"|"]) {
+        NSString *t = [x stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (t.length) [parts addObject:t];
+    }
+    return parts.count ? [NSString stringWithFormat:@"已选 %lu 个", (unsigned long)parts.count] : @"全部";
+}
+
+@interface SWContactPickerController : UITableViewController
+@property (nonatomic, strong) NSArray *items;
+@property (nonatomic, strong) NSMutableSet *selected;
+@end
+
+@implementation SWContactPickerController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStylePlain];
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"选择群/联系人";
+    self.items = SWLoadContacts();
+    self.selected = [NSMutableSet set];
+    for (NSString *x in [swStr(kSenderKW) componentsSeparatedByString:@"|"]) {
+        NSString *t = [x stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (t.length) [self.selected addObject:t];
+    }
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveSelection)];
+    if (!self.items.count) {
+        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
+        lab.text = @"未读取到联系人列表，请重启微信后重试";
+        lab.textAlignment = NSTextAlignmentCenter;
+        lab.textColor = [UIColor grayColor];
+        self.tableView.tableFooterView = lab;
+    }
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.items.count; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"contact"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"contact"];
+    NSDictionary *item = self.items[indexPath.row];
+    BOOL group = [item[@"group"] boolValue];
+    cell.textLabel.text = group ? [NSString stringWithFormat:@"[群] %@", item[@"name"]] : item[@"name"];
+    cell.detailTextLabel.text = item[@"id"];
+    cell.accessoryType = [self.selected containsObject:item[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *uid = self.items[indexPath.row][@"id"];
+    if ([self.selected containsObject:uid]) [self.selected removeObject:uid];
+    else [self.selected addObject:uid];
+    [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)saveSelection {
+    NSArray *arr = [self.selected.allObjects sortedArrayUsingSelector:@selector(compare:)];
+    [SWDefaults() setObject:[arr componentsJoinedByString:@"|"] forKey:kSenderKW];
+    [SWDefaults() synchronize];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+@end
+
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
     SWLog(@"candidate incoming message");
     NSString *content=SWContent(wrap) ?: @"";
     NSString *sender=SWSender(wrap) ?: @"";
-    if(SWHitAny(content, swStr(kTitleKW))) return;
-    if(SWHitAny(sender, swStr(kSenderKW))) return;
+    NSString *keywords=swStr(kTitleKW);
+    if(keywords.length){
+        BOOL hit=SWHitAny(content, keywords);
+        if(swKeywordMode()==0 && hit) return;       // 不抢含关键词
+        if(swKeywordMode()==1 && !hit) return;      // 只抢含关键词
+    }
+    NSString *senders=swStr(kSenderKW);
+    if(senders.length && !SWMatchesAnyID(sender, senders)) return; // 只抢指定群/人
 
     void (^fire)(void) = ^{
         @try{
@@ -337,7 +502,7 @@ static void SWShowDebugLog(id fromVC);
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 1;
     if (section == 1) return 1;
-    if (section == 2) return 2;
+    if (section == 2) return 3;
     return 1;
 }
 
@@ -362,9 +527,23 @@ static void SWShowDebugLog(id fromVC);
         [sw addTarget:self action:@selector(modeToggle:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
     } else if (indexPath.section == 2) {
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        cell.textLabel.text = (indexPath.row == 0) ? @"标题关键词" : @"发送者关键词";
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"关键词规则";
+            UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"不抢", @"只抢"]];
+            seg.selectedSegmentIndex = swKeywordMode() == 1 ? 1 : 0;
+            [seg addTarget:self action:@selector(keywordModeChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = seg;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        } else if (indexPath.row == 1) {
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            NSString *kw = swStr(kTitleKW);
+            cell.textLabel.text = kw.length ? [NSString stringWithFormat:@"红包关键词：%@", kw] : @"红包关键词：未设置";
+        } else {
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.textLabel.text = [NSString stringWithFormat:@"只抢群/联系人：%@", SWSenderSelectionSummary()];
+        }
     } else {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -382,6 +561,10 @@ static void SWShowDebugLog(id fromVC);
     [SWDefaults() setInteger:(sw.on ? 1 : 0) forKey:kMode];
     [SWDefaults() synchronize];
 }
+- (void)keywordModeChanged:(UISegmentedControl *)seg {
+    [SWDefaults() setInteger:(seg.selectedSegmentIndex == 1 ? 1 : 0) forKey:kKwMode];
+    [SWDefaults() synchronize];
+}
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
@@ -390,14 +573,25 @@ static void SWShowDebugLog(id fromVC);
         return;
     }
     if (indexPath.section != 2) return;
-    NSString *key = (indexPath.row == 0) ? kTitleKW : kSenderKW;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑关键词" message:@"用 | 分隔多个关键词" preferredStyle:UIAlertControllerStyleAlert];
+    if (indexPath.row == 0) return;
+    if (indexPath.row == 2) {
+        SWContactPickerController *vc = [[SWContactPickerController alloc] init];
+        if (self.navigationController) [self.navigationController pushViewController:vc animated:YES];
+        else {
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+            [self presentViewController:nav animated:YES completion:nil];
+        }
+        return;
+    }
+    NSString *key = kTitleKW;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"编辑关键词" message:@"用 | 分隔多个关键词；规则由上方选择" preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.text = swStr(key); }];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
         UITextField *tf = alert.textFields.firstObject;
         [SWDefaults() setObject:(tf.text ?: @"") forKey:key];
         [SWDefaults() synchronize];
+        [self.tableView reloadData];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
