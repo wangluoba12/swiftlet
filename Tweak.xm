@@ -904,6 +904,7 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
     self.title = @"Swiftlet";
     self.view.backgroundColor = SWLightBG();
     self.layoutMode = 1; self.searchText = @"";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePressed)];
     self.allItems = @[
         @{@"icon":@"⚙️", @"title":@"自动化功能", @"key":@"cat_auto"},
         @{@"icon":@"👥", @"title":@"群聊功能", @"key":@"cat_group"},
@@ -978,7 +979,7 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
             [row addObject:[self categoryButton:it compact:NO]];
             if (row.count == 2) { UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:row]; hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually; [self.gridStack addArrangedSubview:hr]; [row removeAllObjects]; }
         }
-        if (row.count) { [[row firstObject] heightAnchor]; [row addObject:[[UIView alloc] init]]; UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:row]; hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually; [self.gridStack addArrangedSubview:hr]; }
+        if (row.count) { [row addObject:[[UIView alloc] init]]; UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:row]; hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually; [self.gridStack addArrangedSubview:hr]; }
     }
 }
 - (void)buildUI {
