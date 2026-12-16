@@ -207,12 +207,16 @@ static void SWPerform(id wrap){
             if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
             SEL initSel=NSSelectorFromString(@"initWithData:");
             if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
-            // The claim itself is performed by the button tap in the home-view
-            // hook (the only path proven to collect). Marking here keeps that
-            // page hidden; do not call startLogic a second time — a duplicate
-            // request is what produces "请求不成功".
+            // startLogic opens the envelope page, which is what makes the
+            // "拆" button exist for the tap hook. Mark auto first so that page
+            // is hidden immediately; the 10000-receipt filter prevents the
+            // duplicate request that used to show "请求不成功".
             SWMarkAutoClaiming();
-            SWLog(@"auto flow marked; waiting for envelope page");
+            SEL start=NSSelectorFromString(@"startLogic");
+            if([logic respondsToSelector:start]){
+                ((void(*)(id,SEL))objc_msgSend)(logic,start);
+                SWLog(@"auto: startLogic dispatched");
+            }
         }@catch(NSException *e){
             SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
