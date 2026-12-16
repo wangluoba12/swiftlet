@@ -69,34 +69,29 @@ static NSString *SWLogText(void) {
 
 void SWLog(NSString *fmt, ...); // forward declaration
 
-// 抓包辅助：把对象的所有字段打进日志（description 通常只有地址，看不到内容）
+// 抓包辅助：只安全地展开字典和字符串，绝不遍历 ivar（后台线程上会崩）
 static void SWDumpObject(NSString *tag, id obj) {
     if (!obj) { SWLog(@"%@ = nil", tag); return; }
-    SWLog(@"%@ class=%@", tag, NSStringFromClass([obj class]));
-    if ([obj isKindOfClass:NSDictionary.class]) {
-        for (id k in (NSDictionary *)obj) {
-            NSString *v = [NSString stringWithFormat:@"%@", [(NSDictionary *)obj objectForKey:k]];
+    @try {
+        if ([obj isKindOfClass:NSDictionary.class]) {
+            for (id k in (NSDictionary *)obj) {
+                id val = [(NSDictionary *)obj objectForKey:k];
+                NSString *v = [val isKindOfClass:NSString.class] ? val : NSStringFromClass([val class]);
+                if (v.length > 300) v = [v substringToIndex:300];
+                SWLog(@"%@[%@] = %@", tag, k, v);
+            }
+        } else if ([obj isKindOfClass:NSString.class]) {
+            NSString *v = (NSString *)obj;
             if (v.length > 300) v = [v substringToIndex:300];
-            SWLog(@"%@[%@] = %@", tag, k, v);
+            SWLog(@"%@ = %@", tag, v);
+        } else if ([obj isKindOfClass:NSNumber.class]) {
+            SWLog(@"%@ = %@", tag, obj);
+        } else {
+            SWLog(@"%@ class=%@", tag, NSStringFromClass([obj class]));
         }
-        return;
+    } @catch (NSException *e) {
+        SWLog(@"%@ <unreadable: %@>", tag, e.reason);
     }
-    unsigned int count = 0;
-    Ivar *ivars = class_copyIvarList([obj class], &count);
-    for (unsigned int i = 0; i < count && i < 80; i++) {
-        const char *name = ivar_getName(ivars[i]);
-        const char *type = ivar_getTypeEncoding(ivars[i]);
-        if (!name || !type || type[0] != '@') continue;   // 只读对象类型，避免误读标量
-        @try {
-            id val = object_getIvar(obj, ivars[i]);
-            NSString *vs = val ? [NSString stringWithFormat:@"%@", val] : @"nil";
-            if (vs.length > 300) vs = [vs substringToIndex:300];
-            SWLog(@"%@.%s = %@", tag, name, vs);
-        } @catch (NSException *e) {
-            SWLog(@"%@.%s <unreadable>", tag, name);
-        }
-    }
-    if (ivars) free(ivars);
 }
 
 void SWLog(NSString *fmt, ...) {
