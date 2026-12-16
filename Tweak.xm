@@ -162,7 +162,6 @@ static BOOL SWIsTargetMessage(id wrap){
 // The reference builds a WCRedEnvelopesControlData with channelId / msgType /
 // nativeUrl / sendId, hands it to WCRedEnvelopesReceiveControlLogic, and then
 // reads m_lTotalAmount / m_lTotalNum / m_lRecAmount / m_lRecNum.
-extern "C" id objc_msgSend(id, SEL, ...) __attribute__((visibility("default")));
 static id SWService(NSString *name){
     id center=nil;
     @try{
@@ -186,11 +185,10 @@ static void SWPerform(id wrap){
         @try{
             // 1. pull the request fields out of the message (same keys the reference uses)
             id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
-            NSString *nativeUrl=nil,*sendId=nil,*channelId=nil;
+            NSString *nativeUrl=nil,*sendId=nil;
             @try{
                 nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
                 sendId=[payItem valueForKey:@"m_nsPayMsgID"];
-                channelId=[payItem valueForKey:@"m_c2cNativeUrl"];
             }@catch(__unused NSException *e){}
             // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
             if(!sendId && nativeUrl){
@@ -208,7 +206,6 @@ static void SWPerform(id wrap){
             NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
                               @"nativeUrl":nativeUrl?:[NSNull null],
                               @"sendId":sendId?:[NSNull null],
-                              @"channelId":@"channelId",
                               @"msgType":@(msgType)};
             for(NSString *k in kv){
                 id v=kv[k]; if(!v || v==[NSNull null]) continue;
