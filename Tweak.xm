@@ -37,7 +37,6 @@ static NSUserDefaults *SWDefaults(void) {
 static BOOL swOn(void){ id v=[SWDefaults() objectForKey:kOn]; return v?[v boolValue]:YES; }
 static BOOL swAuto(void){ id v=[SWDefaults() objectForKey:kAuto]; return v?[v boolValue]:YES; }
 static NSInteger swMode(void){ id v=[SWDefaults() objectForKey:kMode]; return v?[v integerValue]:0; }
-static double swDelay(void){ id v=[SWDefaults() objectForKey:kDelay]; return v?[v doubleValue]:0.0; }
 static NSString* swStr(NSString*k){ return [SWDefaults() stringForKey:k] ?: @""; }
 
 static BOOL SWHitAny(NSString *text, NSString *pipe){
