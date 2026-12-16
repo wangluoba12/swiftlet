@@ -490,8 +490,9 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (swOn() && swAuto()) {
         SWLog(@"home view attached to window -> hiding");
-        self.hidden = YES;
-        self.alpha = 0;
+        UIView *v = (UIView *)self;
+        v.hidden = YES;
+        v.alpha = 0;
     }
 }
 
