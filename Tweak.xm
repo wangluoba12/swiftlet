@@ -196,7 +196,24 @@ static void SWPerform(id wrap){
                        @"msgType":@1,
                        @"channelId":@1,
                        @"sessionUserName":sender} mutableCopy];
-        SWLog(@"[SILENT] pending %@, waiting for timing token", sendId);
+        SWLog(@"[SILENT] pending %@, triggering check request", sendId);
+
+        // Trigger the pre-check (foreignhbreceive / CMDID=3) without opening any UI.
+        // Building the control data and initWithData: makes WeChat send the check;
+        // its response callback supplies the timing token. NO startLogic, NO tap.
+        Class DC = NSClassFromString(@"WCRedEnvelopesControlData");
+        Class LC = NSClassFromString(@"WCRedEnvelopesReceiveControlLogic");
+        if (!DC || !LC) { SWLog(@"[SILENT] control classes missing"); return; }
+        id data = [[DC alloc] init];
+        SEL setWrap = NSSelectorFromString(@"setM_oSelectedMessageWrap:");
+        if ([data respondsToSelector:setWrap]) ((void(*)(id,SEL,id))objc_msgSend)(data, setWrap, wrap);
+        id logic = [[LC alloc] init];
+        SEL initSel = NSSelectorFromString(@"initWithData:");
+        if ([logic respondsToSelector:initSel]) {
+            id l2 = ((id(*)(id,SEL,id))objc_msgSend)(logic, initSel, data);
+            if (l2) logic = l2;
+        }
+        SWLog(@"[SILENT] check request dispatched via initWithData");
     } @catch (NSException *e) {
         SWLog(@"[SILENT] parse exception %@", e.reason);
     }
@@ -426,43 +443,52 @@ static void SWPresentSettings(id fromVC) {
 }
 %end
 
-%hook WCRedEnvelopesReceiveControlLogic
-
-// CMDID=3 (foreignhbreceive) response carries the server-issued timing token.
-// Claim immediately from this callback — no UI, no button tap.
-- (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
-    %orig;
-    if(!swOn() || !swAuto() || err) return;
+// Try to claim using whatever check response just arrived.
+static void SWTryClaim(id self, id response, NSString *tag) {
+    if(!swOn() || !swAuto()) return;
     @try {
         NSString *timing = SWTimingFromResponse(response);
-        if(!timing){ SWLog(@"[SILENT] check response has no timing token"); return; }
-        if(!SWPending){ SWLog(@"[SILENT] timing arrived but no pending envelope"); return; }
+        SWLog(@"[SILENT] %@: timing=%@", tag, timing ? @"found" : @"none");
+        if(!timing || !SWPending) return;
+        NSString *sid = [SWPending objectForKey:@"sendId"];
+        if (!sid || [SWClaimedIds containsObject:[NSString stringWithFormat:@"claimed-%@", sid]]) return;
+
         NSMutableDictionary *claim = [SWPending mutableCopy];
         [claim setObject:timing forKey:@"timingIdentifier"];
-        // Fill identity fields from response if available.
         @try {
             id sn = [response valueForKey:@"sendUserName"];
             if (sn && ![sn isKindOfClass:NSNull.class]) [claim setObject:sn forKey:@"sendUserName"];
         } @catch (NSException *e) {}
-        SWLog(@"[SILENT] claiming: keys=%lu sendId=%@", (unsigned long)claim.count, [claim objectForKey:@"sendId"]);
+        SWLog(@"[SILENT] %@: claiming sendId=%@", tag, sid);
         SEL op = NSSelectorFromString(@"OpenRedEnvelopesRequest:");
         if ([self respondsToSelector:op]) {
+            [SWClaimedIds addObject:[NSString stringWithFormat:@"claimed-%@", sid]];
             ((void(*)(id,SEL,id))objc_msgSend)(self, op, claim);
-            SWLog(@"[SILENT] OpenRedEnvelopesRequest sent (silent)");
+            SWLog(@"[SILENT] OpenRedEnvelopesRequest sent via %@", tag);
         } else {
-            SWLog(@"[SILENT] OpenRedEnvelopesRequest unavailable");
+            // Try the logic manager if the controller doesn't expose it.
+            SWLog(@"[SILENT] controller lacks OpenRedEnvelopesRequest");
         }
         SWPending = nil;
     } @catch (NSException *e) {
-        SWLog(@"[SILENT] claim exception %@", e.reason);
+        SWLog(@"[SILENT] %@ claim exception %@", tag, e.reason);
     }
 }
 
+%hook WCRedEnvelopesReceiveControlLogic
+
+// CMDID=3 (foreignhbreceive) response callbacks — hook all known variants.
+- (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
+    %orig;
+    if(!err) SWTryClaim(self, response, @"OnReceiverQuery");
+}
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
     %orig;
     SWLog(@"[SILENT] claim result err=%@ status=%@", err ? @"yes" : @"none", [req valueForKey:@"hbStatus"] ?: @"?");
 }
 %end
+
+
 
 %ctor {
     NSLog(@"[swiftlet] loaded"); SWLog(@"tweak loaded");
