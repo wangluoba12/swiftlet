@@ -508,59 +508,6 @@ static void SWPerform(id wrap){
 
 #pragma mark - settings controller
 
-@interface SWCardCell : UITableViewCell
-@property (nonatomic, strong) UILabel *iconLabel;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *subTitleLabel;
-@end
-
-@implementation SWCardCell
-
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
-    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
-    if (self) {
-        self.backgroundColor = [UIColor clearColor];
-        self.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.97];
-        self.contentView.layer.cornerRadius = 16;
-        self.contentView.layer.masksToBounds = YES;
-        self.selectionStyle = UITableViewCellSelectionStyleNone;
-        self.iconLabel = [[UILabel alloc] init];
-        self.iconLabel.textAlignment = NSTextAlignmentCenter;
-        self.iconLabel.font = [UIFont systemFontOfSize:19];
-        self.iconLabel.backgroundColor = [UIColor colorWithRed:1 green:0.94 blue:0.88 alpha:1];
-        self.iconLabel.layer.cornerRadius = 11;
-        self.iconLabel.layer.masksToBounds = YES;
-        self.titleLabel = [[UILabel alloc] init];
-        self.titleLabel.font = [UIFont boldSystemFontOfSize:16];
-        self.titleLabel.textColor = [UIColor colorWithRed:0.16 green:0.17 blue:0.21 alpha:1];
-        self.subTitleLabel = [[UILabel alloc] init];
-        self.subTitleLabel.font = [UIFont systemFontOfSize:12];
-        self.subTitleLabel.textColor = [UIColor colorWithRed:0.55 green:0.56 blue:0.60 alpha:1];
-        [self.contentView addSubview:self.iconLabel];
-        [self.contentView addSubview:self.titleLabel];
-        [self.contentView addSubview:self.subTitleLabel];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGRect b = self.bounds;
-    CGFloat right = self.accessoryView ? 108.0 : (self.accessoryType == UITableViewCellAccessoryDisclosureIndicator ? 38.0 : 16.0);
-    CGFloat w = MAX(40.0, b.size.width - 62.0 - right);
-    self.iconLabel.frame = CGRectMake(14, (b.size.height - 36.0)/2.0, 36, 36);
-    self.titleLabel.frame = CGRectMake(62, 10, w, 22);
-    self.subTitleLabel.frame = CGRectMake(62, 32, w, 17);
-}
-
-- (void)setIcon:(NSString *)icon title:(NSString *)title subtitle:(NSString *)subtitle {
-    self.iconLabel.text = icon;
-    self.titleLabel.text = title;
-    self.subTitleLabel.text = subtitle ?: @"";
-}
-
-@end
-
 @interface SWSettingsController : UITableViewController
 @end
 
@@ -580,63 +527,30 @@ static void SWShowDebugLog(id fromVC);
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"利是";
-    self.tableView.backgroundColor = [UIColor colorWithRed:0.94 green:0.95 blue:0.98 alpha:1];
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.tableView.rowHeight = 78;
+    self.tableView.backgroundColor = [UIColor colorWithRed:0.95 green:0.96 blue:0.98 alpha:1];
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePressed)];
     [self setupHeader];
 }
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self.tableView reloadData];
-}
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
 - (void)closePressed { [self dismissViewControllerAnimated:YES completion:nil]; }
 
 - (void)setupHeader {
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 174)];
-    CAGradientLayer *grad = [CAGradientLayer layer];
-    CGFloat hw = MAX(1.0, header.bounds.size.width - 24.0);
-    grad.frame = CGRectMake(12, 8, hw, 148);
-    grad.colors = @[(id)[UIColor colorWithRed:1.0 green:0.38 blue:0.28 alpha:1].CGColor,
-                    (id)[UIColor colorWithRed:1.0 green:0.68 blue:0.24 alpha:1].CGColor];
-    grad.startPoint = CGPointMake(0, 0);
-    grad.endPoint = CGPointMake(1, 1);
-    grad.cornerRadius = 22;
-    [header.layer addSublayer:grad];
-    UILabel *icon = [[UILabel alloc] initWithFrame:CGRectMake(22, 32, 54, 54)];
-    icon.text = @"🧧"; icon.font = [UIFont systemFontOfSize:34]; icon.textAlignment = NSTextAlignmentCenter;
-    icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.20]; icon.layer.cornerRadius = 27; icon.layer.masksToBounds = YES;
-    [header addSubview:icon];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(88, 28, 220, 34)];
-    title.text = @"利是助手"; title.font = [UIFont boldSystemFontOfSize:27]; title.textColor = [UIColor whiteColor];
-    [header addSubview:title];
-    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(88, 66, 230, 22)];
-    sub.text = @"Swiftlet · 静默自动领取中心"; sub.font = [UIFont systemFontOfSize:13]; sub.textColor = [UIColor colorWithWhite:1 alpha:0.88];
-    [header addSubview:sub];
-    UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(22, 108, 210, 26)];
-    badge.text = @"●  轻触开关 / 分段控件即可设置"; badge.font = [UIFont systemFontOfSize:12]; badge.textColor = [UIColor colorWithWhite:1 alpha:0.88];
-    [header addSubview:badge];
-    self.tableView.tableHeaderView = header;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 96)];
+    h.backgroundColor = [UIColor colorWithRed:1.0 green:0.43 blue:0.28 alpha:1];
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 18, 300, 34)];
+    t.text = @"🧧 利是助手"; t.font = [UIFont boldSystemFontOfSize:26]; t.textColor = [UIColor whiteColor];
+    [h addSubview:t];
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(20, 56, 300, 22)];
+    sub.text = @"Swiftlet · 静默自动领取中心"; sub.font = [UIFont systemFontOfSize:13]; sub.textColor = [UIColor colorWithWhite:1 alpha:0.9];
+    [h addSubview:sub];
+    self.tableView.tableHeaderView = h;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    static NSArray *titles = nil;
-    if (!titles) titles = @[@"领取", @"生效范围", @"过滤", @"安全", @"增强", @"日志"];
-    return titles[section];
-}
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    return section == 0 ? 32 : 36;
-}
-- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 34)];
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(18, 8, tableView.bounds.size.width - 36, 20)];
-    l.text = [self tableView:tableView titleForHeaderInSection:section];
-    l.font = [UIFont boldSystemFontOfSize:12];
-    l.textColor = [UIColor colorWithRed:0.53 green:0.55 blue:0.62 alpha:1];
-    [v addSubview:l];
-    return v;
+    NSArray *a = @[@"领取", @"生效范围", @"过滤", @"安全", @"增强", @"日志"];
+    return a[section];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 3;
@@ -656,84 +570,95 @@ static void SWShowDebugLog(id fromVC);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSString *ident = @"card";
-    SWCardCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
-    if (!cell) cell = [[SWCardCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+    cell.detailTextLabel.textColor = [UIColor grayColor];
     NSInteger sec = indexPath.section, row = indexPath.row;
     if (sec == 0 && row == 0) {
-        [cell setIcon:@"⚡" title:@"自动领利是" subtitle:(swAuto() ? @"已开启" : @"已关闭")];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.textLabel.text = @"自动领利是";
+        cell.detailTextLabel.text = swOn() ? @"已开启" : @"已关闭";
         cell.accessoryView = [self makeSwitch:kOn on:swOn()];
     } else if (sec == 0 && row == 1) {
-        [cell setIcon:@"🎚" title:@"领取方式" subtitle:@"选择稳定或抢先模式"];
+        cell.textLabel.text = @"领取方式";
+        cell.detailTextLabel.text = swMode() == 1 ? @"快人一步" : @"安全稳定";
         UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"安全稳定", @"快人一步"]];
         seg.selectedSegmentIndex = swMode() == 1 ? 1 : 0;
         seg.accessibilityIdentifier = kMode;
         [seg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = seg;
     } else if (sec == 0 && row == 2) {
-        [cell setIcon:@"⏱" title:@"延时领取" subtitle:[NSString stringWithFormat:@"当前 %.2f 秒", swDelay()]];
+        cell.textLabel.text = @"延时领取（秒）";
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%.2f", swDelay()];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (sec == 1 && row == 0) {
-        [cell setIcon:@"🎯" title:@"对谁生效" subtitle:@"全局 / 过滤 / 指定"];
+        cell.textLabel.text = @"对谁生效";
+        cell.detailTextLabel.text = swScope() == 0 ? @"全局" : (swScope() == 2 ? @"指定" : @"过滤");
         UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"全局", @"过滤", @"指定"]];
         seg.selectedSegmentIndex = MIN(MAX(swScope(), 0), 2);
         seg.accessibilityIdentifier = kScope;
         [seg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = seg;
     } else if (sec == 1 && row == 1) {
-        [cell setIcon:@"📇" title:@"指定对象" subtitle:SWSenderSelectionSummary()];
+        cell.textLabel.text = @"指定对象";
+        cell.detailTextLabel.text = SWSenderSelectionSummary();
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (sec == 2 && row == 0) {
-        [cell setIcon:@"🏷" title:@"启用利是标题过滤" subtitle:@"按红包内容关键词判断"];
+        cell.textLabel.text = @"启用利是标题过滤";
+        cell.detailTextLabel.text = @"按红包内容关键词判断";
         cell.accessoryView = [self makeSwitch:kTitleFilter on:swBool(kTitleFilter, YES)];
     } else if (sec == 2 && row == 1) {
-        [cell setIcon:@"🔀" title:@"关键词规则" subtitle:@"命中关键词时如何处理"];
+        cell.textLabel.text = @"关键词规则";
+        cell.detailTextLabel.text = swKeywordMode() == 1 ? @"只抢含关键词" : @"不抢含关键词";
         UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"不抢", @"只抢"]];
         seg.selectedSegmentIndex = swKeywordMode() == 1 ? 1 : 0;
         seg.accessibilityIdentifier = kKwMode;
         [seg addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = seg;
     } else if (sec == 2 && row == 2) {
-        NSString *kw = swStr(kTitleKW);
-        [cell setIcon:@"✏️" title:@"红包关键词" subtitle:kw.length ? kw : @"未设置"];
+        cell.textLabel.text = @"红包关键词";
+        cell.detailTextLabel.text = swStr(kTitleKW).length ? swStr(kTitleKW) : @"未设置";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (sec == 2 && row == 3) {
-        [cell setIcon:@"👤" title:@"启用发包者 wxid 过滤" subtitle:@"仅保留指定对象列表"];
+        cell.textLabel.text = @"启用发包者 wxid 过滤";
+        cell.detailTextLabel.text = @"仅保留指定对象列表";
         cell.accessoryView = [self makeSwitch:kSenderFilter on:swBool(kSenderFilter, YES)];
     } else if (sec == 3 && row == 0) {
-        [cell setIcon:@"💬" title:@"不领私聊利是" subtitle:@"只处理群聊中的红包"];
+        cell.textLabel.text = @"不领私聊利是"; cell.detailTextLabel.text = @"只处理群聊红包";
         cell.accessoryView = [self makeSwitch:kNoPrivate on:swBool(kNoPrivate, NO)];
     } else if (sec == 3 && row == 1) {
-        [cell setIcon:@"🙈" title:@"不领自己利是" subtitle:@"跳过自己发出的红包"];
+        cell.textLabel.text = @"不领自己利是"; cell.detailTextLabel.text = @"跳过自己发出的红包";
         cell.accessoryView = [self makeSwitch:kNoSelf on:swBool(kNoSelf, NO)];
     } else if (sec == 3 && row == 2) {
-        [cell setIcon:@"⛔" title:@"不同时领利是" subtitle:@"同一时间只处理一个红包"];
+        cell.textLabel.text = @"不同时领利是"; cell.detailTextLabel.text = @"同一时间只处理一个红包";
         cell.accessoryView = [self makeSwitch:kNoConcurrent on:swBool(kNoConcurrent, NO)];
     } else if (sec == 4 && row == 0) {
-        [cell setIcon:@"💌" title:@"领后回复" subtitle:@"领取成功后自动回复"];
+        cell.textLabel.text = @"领后回复"; cell.detailTextLabel.text = @"领取成功后自动回复";
         cell.accessoryView = [self makeSwitch:kReplyAfter on:swBool(kReplyAfter, NO)];
     } else if (sec == 4 && row == 1) {
-        [cell setIcon:@"🔔" title:@"弹窗提醒" subtitle:@"领取成功后显示提示"];
+        cell.textLabel.text = @"弹窗提醒"; cell.detailTextLabel.text = @"领取成功后显示提示";
         cell.accessoryView = [self makeSwitch:kPopup on:swBool(kPopup, NO)];
     } else if (sec == 4 && row == 2) {
-        [cell setIcon:@"🤖" title:@"AI 回复" subtitle:@"智能生成领取回复"];
+        cell.textLabel.text = @"AI 回复"; cell.detailTextLabel.text = @"智能生成领取回复";
         cell.accessoryView = [self makeSwitch:kAI on:swBool(kAI, NO)];
     } else if (sec == 4 && row == 3) {
-        [cell setIcon:@"📤" title:@"转发领取结果" subtitle:@"将领取结果转发到聊天"];
+        cell.textLabel.text = @"转发领取结果"; cell.detailTextLabel.text = @"将领取结果转发到聊天";
         cell.accessoryView = [self makeSwitch:kForward on:swBool(kForward, NO)];
     } else if (sec == 4 && row == 4) {
-        [cell setIcon:@"📣" title:@"播报通知" subtitle:@"语音/系统播报领取结果"];
+        cell.textLabel.text = @"播报通知"; cell.detailTextLabel.text = @"语音/系统播报领取结果";
         cell.accessoryView = [self makeSwitch:kVoice on:swBool(kVoice, NO)];
     } else {
         NSInteger count = [[SWDefaults() objectForKey:kClaimCount] integerValue];
         double total = [[SWDefaults() objectForKey:kClaimTotal] doubleValue];
-        [cell setIcon:@"📊" title:@"领利是日志" subtitle:[NSString stringWithFormat:@"已领 %ld 次，累计 %.2f 元", (long)count, total]];
+        cell.textLabel.text = @"领利是日志";
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"已领 %ld 次，累计 %.2f 元", (long)count, total];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     }
@@ -766,9 +691,7 @@ static void SWShowDebugLog(id fromVC);
         [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             double v = [alert.textFields.firstObject.text doubleValue];
             if (v < 0) v = 0; if (v > 60) v = 60;
-            [SWDefaults() setDouble:v forKey:kDelay];
-            [SWDefaults() synchronize];
-            [self.tableView reloadData];
+            [SWDefaults() setDouble:v forKey:kDelay]; [SWDefaults() synchronize]; [self.tableView reloadData];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
@@ -784,17 +707,12 @@ static void SWShowDebugLog(id fromVC);
         [alert addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.text = swStr(kTitleKW); }];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            [SWDefaults() setObject:(alert.textFields.firstObject.text ?: @"") forKey:kTitleKW];
-            [SWDefaults() synchronize];
-            [self.tableView reloadData];
+            [SWDefaults() setObject:(alert.textFields.firstObject.text ?: @"") forKey:kTitleKW]; [SWDefaults() synchronize]; [self.tableView reloadData];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    if (sec == 5) {
-        SWShowDebugLog(self);
-        return;
-    }
+    if (sec == 5) { SWShowDebugLog(self); return; }
 }
 
 @end
