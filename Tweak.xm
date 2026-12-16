@@ -67,6 +67,8 @@ static NSString *SWLogText(void) {
     }
 }
 
+void SWLog(NSString *fmt, ...); // forward declaration
+
 // 抓包辅助：把对象的所有字段打进日志（description 通常只有地址，看不到内容）
 static void SWDumpObject(NSString *tag, id obj) {
     if (!obj) { SWLog(@"%@ = nil", tag); return; }
