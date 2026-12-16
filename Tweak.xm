@@ -10,6 +10,7 @@
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <stdarg.h>
 #import <mach-o/dyld.h>
 
