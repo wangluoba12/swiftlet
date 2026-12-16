@@ -48,6 +48,7 @@ static NSString * const kAllowGroup = @"swiftlet_allow_group";
 static NSString * const kBlockedSenders = @"swiftlet_blocked_senders";
 static NSString * const kReplyMessages = @"swiftlet_reply_messages";
 static NSString * const kNotifyFileHelper = @"swiftlet_notify_filehelper";
+static NSString * const kAntiDetect = @"swiftlet_anti_detect";
 
 static NSUserDefaults *SWDefaults(void) {
     static NSUserDefaults *d = nil;
@@ -60,7 +61,7 @@ static NSUserDefaults *SWDefaults(void) {
             kReplyAfter:@NO, kPopup:@NO, kAI:@NO, kForward:@NO, kVoice:@NO,
             kClaimCount:@0, kClaimTotal:@0.0, kLastElapsed:@0.0, kKeepAlive:@NO,
             kAutoFeature:@NO, kAllowPrivate:@YES, kAllowGroup:@YES,
-            kBlockedSenders:@"", kReplyMessages:@"", kNotifyFileHelper:@NO}];
+            kBlockedSenders:@"", kReplyMessages:@"", kNotifyFileHelper:@NO, kAntiDetect:@NO}];
     });
     return d;
 }
@@ -674,10 +675,20 @@ static void SWPerform(id wrap){
     SWClaimStartedAt = CFAbsoluteTimeGetCurrent();
     SWBeginBackgroundTask();
     SWLog(@"CAP timer start appState=%ld", (long)[UIApplication sharedApplication].applicationState);
+    double antiJitter = 0.0;
+    if (swBool(kAntiDetect, NO)) {
+        static int64_t SWAntiLast = 0;
+        int64_t nowms = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
+        if (SWAntiLast && nowms - SWAntiLast < 1200) { SWLog(@"CAP anti-detect rate-limit skip"); SWEndBackgroundTask(); return; }
+        SWAntiLast = nowms;
+        antiJitter = 0.15 + (arc4random_uniform(300) / 1000.0);
+        SWLog(@"CAP anti-detect jitter=%.3fs", antiJitter);
+    }
     if (swBool(kKeepAlive, NO) && [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
         SWStartKeepAlive();
     }
     double d = swDelay(); if (d < 0) d = 0; if (d > 60) d = 60;
+    if (antiJitter > d) d = antiJitter;
     if (d <= 0 || swMode() == 1) {
         if ([NSThread isMainThread]) {
             fire();
@@ -883,6 +894,40 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
 }
 @end
 
+@interface SWFeatureController : UITableViewController
+@end
+@implementation SWFeatureController
+- (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"特色类功能"; self.tableView.backgroundColor = SWLightBG(); }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return section == 0 ? @"防封与风控" : @"说明"; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return section == 1 ? @"开启后会在自动领取流程中加入随机抖动和短时间领取间隔，降低固定自动化节奏特征。" : nil;
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
+    cell.accessoryView = nil; cell.accessoryType = UITableViewCellAccessoryNone;
+    if (indexPath.section == 0) {
+        cell.textLabel.text = @"启用防封绕过检测";
+        cell.detailTextLabel.text = @"随机化领取节奏、限制短时间连续领取";
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = swBool(kAntiDetect, NO); sw.accessibilityIdentifier = kAntiDetect;
+        [sw addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+    } else {
+        cell.textLabel.text = @"防封策略";
+        cell.detailTextLabel.text = swBool(kAntiDetect, NO) ? @"已开启：随机抖动 + 领取间隔" : @"未开启";
+    }
+    return cell;
+}
+- (void)toggleChanged:(UISwitch *)sw {
+    [SWDefaults() setBool:sw.on forKey:kAntiDetect]; [SWDefaults() synchronize]; [self.tableView reloadData];
+}
+@end
+
 #pragma mark - 主设置页（黄白风格）
 
 @interface SWSettingsController : UIViewController <UISearchBarDelegate>
@@ -1021,7 +1066,8 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
 - (void)gridTapped:(UIButton *)b {
     NSString *key = b.accessibilityIdentifier;
     if ([key isEqualToString:@"cat_auto"]) { SWAutomationController *vc = [[SWAutomationController alloc] init]; [self.navigationController pushViewController:vc animated:YES]; return; }
-    NSString *name = [key isEqualToString:@"cat_group"] ? @"群聊功能" : ([key isEqualToString:@"cat_feature"] ? @"特色类功能" : @"消息类功能");
+    if ([key isEqualToString:@"cat_feature"]) { SWFeatureController *vc = [[SWFeatureController alloc] init]; [self.navigationController pushViewController:vc animated:YES]; return; }
+    NSString *name = [key isEqualToString:@"cat_group"] ? @"群聊功能" : @"消息类功能";
     UIAlertController *a = [UIAlertController alertControllerWithTitle:name message:@"功能暂未开放" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]]; [self presentViewController:a animated:YES completion:nil];
 }
