@@ -127,6 +127,32 @@ static long long SWMessageType(id wrap){
     return -1;
 }
 
+// Safe diagnostic helpers: never dump raw payment tokens/signatures.
+static NSString *SWSafeKeys(id obj) {
+    if (!obj) return @"nil";
+    @try {
+        if ([obj isKindOfClass:NSDictionary.class]) {
+            NSArray *keys = [[(NSDictionary *)obj allKeys] sortedArrayUsingSelector:@selector(compare:)];
+            return [keys componentsJoinedByString:@","];
+        }
+        return NSStringFromClass([obj class]);
+    } @catch (NSException *e) { return @"<unreadable>"; }
+}
+
+static NSString *SWSafeField(id obj, NSString *key) {
+    if (!obj || !key) return @"nil";
+    @try {
+        id v = nil;
+        if ([obj isKindOfClass:NSDictionary.class]) v = [(NSDictionary *)obj objectForKey:key];
+        else v = [obj valueForKey:key];
+        if (!v || v == NSNull.null) return @"nil";
+        if ([v isKindOfClass:NSString.class])
+            return [NSString stringWithFormat:@"len=%lu", (unsigned long)[(NSString *)v length]];
+        if ([v isKindOfClass:NSNumber.class]) return [NSString stringWithFormat:@"num=%@", v];
+        return NSStringFromClass([v class]);
+    } @catch (NSException *e) { return @"<unreadable>"; }
+}
+
 // Conservative filter for the observed incoming message shape; other message
 // types are deliberately left to WeChat until their structure is established.
 static BOOL SWIsTargetMessage(id wrap){
@@ -180,7 +206,8 @@ static void SWPerform(id wrap){
             }
             NSInteger msgType=49;
             @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
-            SWLog(@"fields nativeUrl=%@ sendId=%@ msgType=%ld", nativeUrl?[@"..." stringByAppendingString:[nativeUrl substringFromIndex:MAX(0,(NSInteger)nativeUrl.length-40)]]:@"nil", sendId?:@"nil",(long)msgType);
+            SWLog(@"CAP parse msgType=%ld nativeUrl=%@ sendId=%@ sender=%@", (long)msgType,
+                  nativeUrl.length ? @"yes" : @"nil", sendId ?: @"nil", sender.length ? @"yes" : @"nil");
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
             if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
             id data=[[DC alloc] init];
@@ -195,7 +222,7 @@ static void SWPerform(id wrap){
             }
             SEL setWrap=NSSelectorFromString(@"setM_oSelectedMessageWrap:");
             if([data respondsToSelector:setWrap] && wrap) ((void(*)(id,SEL,id))objc_msgSend)(data,setWrap,wrap);
-            SWLog(@"controlData built: %@", NSStringFromClass([data class]));
+            SWLog(@"CAP controlData class=%@ keys=%@", NSStringFromClass([data class]), SWSafeKeys(data));
 
             // 3. hand to the receive logic and start
             id logic=SWService(@"WCRedEnvelopesReceiveControlLogic");
@@ -216,7 +243,7 @@ static void SWPerform(id wrap){
             SEL start=NSSelectorFromString(@"startLogic");
             if([logic respondsToSelector:start]){
                 ((void(*)(id,SEL))objc_msgSend)(logic,start);
-                SWLog(@"auto: startLogic dispatched");
+                SWLog(@"CAP startLogic returned");
             }
         }@catch(NSException *e){
             SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
@@ -478,6 +505,7 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)refreshViewWithData:(id)data {
     %orig;
+    SWLog(@"CAP home refresh data=%@ auto=%d", SWSafeKeys(data), (int)(swOn() && swAuto()));
     if (!swOn() || !swAuto()) return;
     static NSDate *lastAutoOpen = nil;
     NSDate *now = [NSDate date];
@@ -486,7 +514,7 @@ static void SWPresentSettings(id fromVC) {
     @try {
         UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
         if (!btn) { SWLog(@"auto: open button not found"); return; }
-        SWLog(@"auto: simulating tap");
+        SWLog(@"CAP home button found -> sendActions");
         [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
     } @catch (NSException *e) {
         SWLog(@"auto: tap exception %@", e);
@@ -500,18 +528,67 @@ static void SWPresentSettings(id fromVC) {
 %hook WCRedEnvelopesReceiveControlLogic
 
 - (void)startLogic {
+    SWLog(@"CAP startLogic entered");
     %orig;
-    SWLog(@"startLogic (log only)");
 }
 
 - (void)setRedEnvelopesDetailView:(id)view {
+    SWLog(@"CAP setRedEnvelopesDetailView");
     %orig;
-    SWLog(@"setRedEnvelopesDetailView (log only)");
+}
+
+- (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
+    SWLog(@"CAP OnReceiverQuery response=%@ err=%@ sendId=%@ timing=%@ user=%@ status=%@",
+          SWSafeKeys(response), err ? @"yes" : @"none",
+          SWSafeField(response, @"sendId"),
+          SWSafeField(response, @"timingIdentifier"),
+          SWSafeField(response, @"sendUserName"),
+          SWSafeField(response, @"receiveStatus"));
+    %orig;
+}
+
+- (void)OnQueryRedEnvelopesDetailRequest:(id)response Error:(id)err {
+    SWLog(@"CAP OnQueryDetail response=%@ err=%@ sendId=%@ timing=%@",
+          SWSafeKeys(response), err ? @"yes" : @"none",
+          SWSafeField(response, @"sendId"), SWSafeField(response, @"timingIdentifier"));
+    %orig;
+}
+
+- (void)OpenRedEnvelopesRequest:(id)req {
+    SWLog(@"CAP OpenRedEnvelopesRequest keys=%@ sendId=%@ timing=%@",
+          SWSafeKeys(req), SWSafeField(req, @"sendId"), SWSafeField(req, @"timingIdentifier"));
+    %orig;
 }
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
+    SWLog(@"CAP OnOpenRed result err=%@ keys=%@ status=%@",
+          err ? @"yes" : @"none", SWSafeKeys(req), SWSafeField(req, @"hbStatus"));
     %orig;
-    SWLog(@"OnOpenRedEnvelopesRequest Error callback");
+}
+
+%end
+
+%hook WCRedEnvelopesLogicMgr
+
+- (id)GetHongbaoBusinessRequest:(id)req CMDID:(unsigned int)cmdid OutputType:(unsigned int)outType {
+    SWLog(@"CAP GetHongbaoBusinessRequest CMDID=%u out=%u keys=%@ sendId=%@ timing=%@",
+          cmdid, outType, SWSafeKeys(req),
+          SWSafeField(req, @"sendId"), SWSafeField(req, @"timingIdentifier"));
+    id r = %orig;
+    SWLog(@"CAP GetHongbaoBusinessRequest result keys=%@", SWSafeKeys(r));
+    return r;
+}
+
+- (void)QueryRedEnvelopesDetailRequest:(id)req {
+    SWLog(@"CAP QueryRedEnvelopesDetailRequest keys=%@ sendId=%@", SWSafeKeys(req), SWSafeField(req, @"sendId"));
+    %orig;
+}
+
+- (void)OnWCToHongbaoCommonResponse:(id)response Request:(id)request {
+    SWLog(@"CAP OnWCToHongbaoCommonResponse resp=%@ req=%@ sendId=%@ timing=%@",
+          SWSafeKeys(response), SWSafeKeys(request),
+          SWSafeField(response, @"sendId"), SWSafeField(response, @"timingIdentifier"));
+    %orig;
 }
 
 %end
