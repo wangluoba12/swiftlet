@@ -193,6 +193,7 @@ static void SWPerform(id wrap){
                 if ([q.name isEqualToString:@"sendid"] || [q.name isEqualToString:@"paymsgid"]) { sendId = q.value; break; }
             }
         }
+        SWLog(@"[SILENT] step1 parse: url=%ld chars sendId=%@ sender=%@", (long)nativeUrl.length, sendId.length ? @"yes" : @"no", sender.length ? @"yes" : @"no");
         if (!nativeUrl.length || !sendId.length) { SWLog(@"[SILENT] skip: missing url/sendId"); return; }
 
         @synchronized(SWDoneIds()) {
@@ -201,7 +202,7 @@ static void SWPerform(id wrap){
 
         Class DC = NSClassFromString(@"WCRedEnvelopesControlData");
         Class CM = NSClassFromString(@"WCRedEnvelopesControlMgr");
-        if (!DC || !CM) { SWLog(@"[SILENT] receive classes missing"); return; }
+        if (!DC || !CM) { SWLog(@"[SILENT] receive classes missing DC=%d CM=%d", DC?1:0, CM?1:0); return; }
 
         id data = [[DC alloc] init];
         SEL setWrap = NSSelectorFromString(@"setM_oSelectedMessageWrap:");
@@ -210,6 +211,7 @@ static void SWPerform(id wrap){
 
         id mgr = SWService(@"WCRedEnvelopesControlMgr");
         SEL start = NSSelectorFromString(@"startReceiveRedEnvelopesLogic:Data:");
+        SWLog(@"[SILENT] step2 mgr=%@ respondsStart=%d", mgr ? NSStringFromClass([mgr class]) : @"nil", (int)(mgr && [mgr respondsToSelector:start]));
         if (!mgr || ![mgr respondsToSelector:start]) { SWLog(@"[SILENT] ControlMgr/start selector unavailable"); return; }
 
         @synchronized(SWPending()) { [SWPending() setObject:data forKey:sendId]; }
@@ -455,23 +457,28 @@ static void SWPresentSettings(id fromVC) {
 // The check response carries the server token. Claim directly from it.
 %hook WCRedEnvelopesReceiveControlLogic
 
-static void SWClaimFromResponse(id self, id response, id err) {
+static void SWClaimFromResponse(id self, id response, id err, NSString *tag) {
+    SWLog(@"[SILENT] step3 callback=%@ resp=%@ err=%@", tag, response ? @"yes" : @"nil", err ? @"yes" : @"none");
     if (!swOn() || !swAuto() || err) return;
     @try {
         NSString *sendId = SWValue(response, @"sendId");
+        SWLog(@"[SILENT]   sendId=%@ token=%@ user=%@ status=%@", sendId.length ? @"yes" : @"no",
+              ([SWValue(response, @"timingIdentifier") length] ? @"yes" : @"no"),
+              ([SWValue(response, @"sendUserName") length] ? @"yes" : @"no"),
+              SWValue(response, @"receiveStatus") ?: @"?");
         if (![sendId isKindOfClass:NSString.class] || !sendId.length) return;
         id data = nil;
         @synchronized(SWPending()) {
             data = [SWPending() objectForKey:sendId];
             [SWPending() removeObjectForKey:sendId];
         }
-        if (!data) { SWLog(@"[SILENT] response has no pending sendId=%@", sendId); return; }
+        if (!data) { SWLog(@"[SILENT]   no pending for this sendId (callback may be for manual/other)"); return; }
 
         NSString *timing = SWValue(response, @"timingIdentifier");
         NSString *userName = SWValue(response, @"sendUserName");
         if (![timing isKindOfClass:NSString.class] || !timing.length ||
             ![userName isKindOfClass:NSString.class] || !userName.length) {
-            SWLog(@"[SILENT] response missing token/user sendId=%@", sendId);
+            SWLog(@"[SILENT]   missing token/user, cannot claim");
             return;
         }
 
@@ -501,7 +508,17 @@ static void SWClaimFromResponse(id self, id response, id err) {
 
 - (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
     %orig;
-    SWClaimFromResponse(self, response, err);
+    SWClaimFromResponse(self, response, err, @"OnReceiverQuery");
+}
+
+- (void)OnQueryRedEnvelopesDetailRequest:(id)response Error:(id)err {
+    %orig;
+    SWClaimFromResponse(self, response, err, @"OnQueryDetail");
+}
+
+- (void)OnContinueOpenRedEnvelopesRequest:(id)response {
+    %orig;
+    SWClaimFromResponse(self, response, nil, @"OnContinueOpen");
 }
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
