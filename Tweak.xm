@@ -79,7 +79,7 @@ void SWLog(NSString *fmt, ...) {
     NSMutableArray *logs = SWLogs();
     @synchronized(logs) {
         [logs addObject:line];
-        if (logs.count > 300) [logs removeObjectAtIndex:0];
+        if (logs.count > 800) [logs removeObjectAtIndex:0];
     }
     NSLog(@"[swiftlet] %@", msg);
 }
@@ -510,7 +510,45 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
     %orig;
-    SWLog(@"OnOpenRedEnvelopesRequest Error callback");
+    SWLog(@"[CAPTURE] OnOpenRedEnvelopesRequest req=%@ err=%@", req, err);
+}
+
+%end
+
+// ==== 抓包：hook 领取请求发起处，把 CMDID 和参数字典打进日志 ====
+// 手动领一次红包，日志里就会出现真实参数。抓完这一版可以删掉。
+%hook WCRedEnvelopesLogicMgr
+
+- (id)GetHongbaoBusinessRequest:(id)req CMDID:(unsigned int)cmdid OutputType:(unsigned int)outType {
+    SWLog(@"[CAPTURE] GetHongbaoBusinessRequest CMDID=%u outType=%u req=%@", cmdid, outType, req);
+    id r = %orig;
+    SWLog(@"[CAPTURE]   -> request=%@", r);
+    return r;
+}
+
+- (id)GetOpenIMHongbaoBusinessRequest:(id)req CMDID:(unsigned int)cmdid OutputType:(unsigned int)outType {
+    SWLog(@"[CAPTURE] GetOpenIMHongbao CMDID=%u req=%@", cmdid, req);
+    return %orig;
+}
+
+- (void)QueryRedEnvelopesDetailRequest:(id)req {
+    SWLog(@"[CAPTURE] QueryRedEnvelopesDetailRequest req=%@", req);
+    %orig;
+}
+
+%end
+
+// 抓 nil 参数类型不确定的问题：用泛型 hook 所有参数
+%hook WCRedEnvelopesReceiveControlLogic
+
+- (void)OpenRedEnvelopesRequest:(id)req {
+    SWLog(@"[CAPTURE] OpenRedEnvelopesRequest req=%@", req);
+    %orig;
+}
+
+- (void)retryOpenRedEnvelopesRequest {
+    SWLog(@"[CAPTURE] retryOpenRedEnvelopesRequest called");
+    %orig;
 }
 
 %end
