@@ -16,7 +16,6 @@
 #import <stdarg.h>
 #import <mach-o/dyld.h>
 #include "SWMessageFilter.h"
-#include <ctype.h>
 
 #pragma mark - configuration (NSUserDefaults, suite)
 
@@ -190,40 +189,6 @@ static NSString *SWSafeField(id obj, NSString *key) {
 
 // Conservative filter for the observed incoming message shape; other message
 // types are deliberately left to WeChat until their structure is established.
-static NSString *SWValueString(id obj, NSString *key) {
-    if (!obj || !key) return nil;
-    @try {
-        id v = nil;
-        if ([obj isKindOfClass:NSDictionary.class]) v = [(NSDictionary *)obj objectForKey:key];
-        else v = [obj valueForKey:key];
-        return [v isKindOfClass:NSString.class] ? (NSString *)v : nil;
-    } @catch (NSException *e) { return nil; }
-}
-
-static NSMutableDictionary *SWResultSeen(void) {
-    static NSMutableDictionary *d = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ d = [NSMutableDictionary dictionary]; });
-    return d;
-}
-
-static BOOL SWIsDuplicateResult(id req) {
-    NSString *sid = SWValueString(req, @"sendId");
-    if (!sid.length) sid = SWValueString(req, @"receiveId");
-    if (!sid.length) return NO;
-    double now = [[NSDate date] timeIntervalSince1970];
-    @synchronized(SWResultSeen()) {
-        NSMutableDictionary *seen = SWResultSeen();
-        NSNumber *last = seen[sid];
-        if (last && (now - [last doubleValue]) < 30.0) return YES;
-        for (NSString *k in seen.allKeys) {
-            if ((now - [seen[k] doubleValue]) > 120.0) [seen removeObjectForKey:k];
-        }
-        seen[sid] = @(now);
-    }
-    return NO;
-}
-
 static BOOL SWIsTargetMessage(id wrap){
     if (!wrap) return NO;
     NSString *content = SWContent(wrap);
@@ -309,51 +274,6 @@ static void SWStartKeepAlive(void) {
 }
 static void SWStopKeepAlive(void) {
     @try { if (SWKeepAlivePlayer) [SWKeepAlivePlayer stop]; SWKeepAlivePlayer = nil; } @catch (NSException *e) {}
-}
-
-static id SWCurrentLogic = nil;
-static NSString *SWCurrentNativeUrl = nil;
-static NSString *SWCurrentSendId = nil;
-static NSString *SWCurrentSender = nil;
-static NSInteger SWCurrentMsgType = 1;
-static NSInteger SWCurrentChannel = 1;
-static volatile int SWFastState = 0; // 0 idle, 1 response pending, 2 direct claim sent
-
-static NSString *SWXMLValue(NSString *xml, NSString *tag) {
-    if (!xml.length || !tag.length) return nil;
-    NSString *open = [NSString stringWithFormat:@"<%@>", tag];
-    NSRange r = [xml rangeOfString:open];
-    if (r.location == NSNotFound) return nil;
-    NSUInteger st = r.location + r.length;
-    NSString *close = [NSString stringWithFormat:@"</%@>", tag];
-    NSRange cr = [xml rangeOfString:close options:0 range:NSMakeRange(st, xml.length - st)];
-    if (cr.location == NSNotFound) return nil;
-    NSString *v = [xml substringWithRange:NSMakeRange(st, cr.location - st)];
-    v = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([v hasPrefix:@"<![CDATA["] && [v hasSuffix:@"]]>"] && v.length > 12)
-        v = [v substringWithRange:NSMakeRange(9, v.length - 12)];
-    return v;
-}
-
-static NSString *SWExtractTiming(id response) {
-    @try {
-        id ret = [response valueForKey:@"retText"];
-        id buf = [ret valueForKey:@"buffer"];
-        if ([buf isKindOfClass:NSData.class]) {
-            const uint8_t *b = (const uint8_t *)[(NSData *)buf bytes];
-            NSUInteger n = [(NSData *)buf length];
-            for (NSUInteger i = 0; i + 32 <= n; i++) {
-                BOOL ok = YES;
-                for (NSUInteger j = 0; j < 32; j++) {
-                    if (!isxdigit((int)b[i + j])) { ok = NO; break; }
-                }
-                if (ok) return [[NSString alloc] initWithBytes:b + i length:32 encoding:NSASCIIStringEncoding];
-            }
-        }
-        id t = [response valueForKey:@"timingIdentifier"];
-        if ([t isKindOfClass:NSString.class]) return t;
-    } @catch (NSException *e) {}
-    return nil;
 }
 
 static NSString *SWKVCString(id obj, NSArray *keys) {
@@ -568,13 +488,15 @@ static void SWPerform(id wrap){
         @try{
             // 1. pull the request fields out of the message (same keys the reference uses)
             id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
-            NSString *nativeUrl = SWXMLValue(content, @"nativeurl");
-            NSString *sendId = SWXMLValue(content, @"paymsgid");
-            if (!nativeUrl) @try{ nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"]; }@catch(__unused NSException *e){}
-            if (!sendId) @try{ sendId=[payItem valueForKey:@"m_nsPayMsgID"]; }@catch(__unused NSException *e){}
+            NSString *nativeUrl=nil,*sendId=nil;
+            @try{
+                nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
+                sendId=[payItem valueForKey:@"m_nsPayMsgID"];
+            }@catch(__unused NSException *e){}
+            // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
             if(!sendId && nativeUrl){
                 NSURLComponents *c=[NSURLComponents componentsWithString:nativeUrl];
-                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"] || [q.name isEqualToString:@"sendid"]){ sendId=q.value; break; } }
+                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"]){ sendId=q.value; break; } }
             }
             NSInteger msgType=49;
             @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
@@ -607,16 +529,10 @@ static void SWPerform(id wrap){
             if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
             SEL initSel=NSSelectorFromString(@"initWithData:");
             if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
-            SWCurrentLogic = logic;
-            SWCurrentNativeUrl = nativeUrl;
-            SWCurrentSendId = sendId;
-            SWCurrentSender = sender;
-            NSString *itype = SWXMLValue(content, @"msgtype");
-            NSString *ich = SWXMLValue(content, @"channelid");
-            SWCurrentMsgType = itype.length ? [itype integerValue] : 1;
-            SWCurrentChannel = ich.length ? [ich integerValue] : 1;
-            SWFastState = 0;
-            // startLogic creates the initialized receive chain and emits CMD3.
+            // startLogic opens the envelope page, which is what makes the
+            // "拆" button exist for the tap hook. Mark auto first so that page
+            // is hidden immediately; the 10000-receipt filter prevents the
+            // duplicate request that used to show "请求不成功".
             SWMarkAutoClaiming();
             SEL start=NSSelectorFromString(@"startLogic");
             if([logic respondsToSelector:start]){
@@ -1016,11 +932,6 @@ static void SWPresentSettings(id fromVC) {
             else if (base) st = [base valueForKey:@"hbStatus"];
             int hbStatus = st ? [st intValue] : -1;
             SWLog(@"CAP home hbStatus=%d", hbStatus);
-            if (SWFastState != 0) {
-                SWLog(@"CAP fast claim state=%d; skip home trigger", SWFastState);
-                %orig;
-                return;
-            }
             // The observed 8.0.81 flow refreshes at hbStatus=2 before the page is
             // visible; the old proven path tapped at this point. Do not gate on
             // the PKC 6..9 branch, otherwise the claim never fires.
@@ -1098,11 +1009,6 @@ static void SWPresentSettings(id fromVC) {
 }
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
-    if (SWIsDuplicateResult(req)) {
-        SWLog(@"CAP duplicate result ignored sendId=%@", SWSafeField(req, @"sendId"));
-        %orig;
-        return;
-    }
     double elapsed = 0.0;
     if (SWClaimStartedAt > 0.0) {
         elapsed = CFAbsoluteTimeGetCurrent() - SWClaimStartedAt;
@@ -1165,44 +1071,7 @@ static void SWPresentSettings(id fromVC) {
     SWLog(@"CAP OnWCToHongbaoCommonResponse resp=%@ req=%@ sendId=%@ timing=%@",
           SWSafeKeys(response), SWSafeKeys(request),
           SWSafeField(response, @"sendId"), SWSafeField(response, @"timingIdentifier"));
-    NSString *fastTiming = nil;
-    BOOL fast = NO;
-    if (SWFastState == 0 && SWCurrentLogic && SWCurrentNativeUrl.length && SWCurrentSendId.length) {
-        fastTiming = SWExtractTiming(response);
-        if (fastTiming.length) {
-            fast = YES;
-            SWFastState = 1;
-            SWLog(@"CAP fast timing found; home refresh will be skipped");
-        }
-    }
     %orig;
-    if (fast) {
-        @try {
-            SEL op = NSSelectorFromString(@"OpenRedEnvelopesRequest:");
-            if ([SWCurrentLogic respondsToSelector:op]) {
-                NSDictionary *claim = @{
-                    @"nativeUrl": SWCurrentNativeUrl ?: @"",
-                    @"sendId": SWCurrentSendId ?: @"",
-                    @"msgType": @(SWCurrentMsgType),
-                    @"channelId": @(SWCurrentChannel),
-                    @"sessionUserName": SWCurrentSender ?: @"",
-                    @"timingIdentifier": fastTiming,
-                    @"headImg": @"",
-                    @"nickName": @"",
-                    @"inWay": @0
-                };
-                ((void (*)(id, SEL, id))objc_msgSend)(SWCurrentLogic, op, claim);
-                SWFastState = 2;
-                SWLog(@"CAP fast direct claim sent timing=len=%lu", (unsigned long)fastTiming.length);
-            } else {
-                SWFastState = 0;
-                SWLog(@"CAP fast direct claim selector unavailable");
-            }
-        } @catch (NSException *e) {
-            SWFastState = 0;
-            SWLog(@"CAP fast direct exception %@", e.reason);
-        }
-    }
 }
 
 %end
