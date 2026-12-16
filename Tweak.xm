@@ -203,7 +203,7 @@ static NSString *SWExtractTiming(id response) {
         id ret = [response valueForKey:@"retText"];
         id buf = [ret valueForKey:@"buffer"];
         if ([buf isKindOfClass:NSData.class]) {
-            const uint8_t *b = [(NSData *)buf bytes];
+            const uint8_t *b = (const uint8_t *)[(NSData *)buf bytes];
             NSUInteger n = [(NSData *)buf length];
             for (NSUInteger i = 0; i + 32 <= n; i++) {
                 BOOL ok = YES;
