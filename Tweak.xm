@@ -224,13 +224,33 @@ static void SWPerform(id wrap){
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
             if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
             id data=[[DC alloc] init];
-            // set each field only when the class really has that setter
+            // Dump every setter/selector the class really exposes so we stop guessing.
+            @try {
+                unsigned int mc = 0;
+                Method *ml = class_copyMethodList(DC, &mc);
+                NSMutableString *ms = [NSMutableString string];
+                for (unsigned int i = 0; i < mc && i < 80; i++) {
+                    [ms appendFormat:@"%s ", sel_getName(method_getName(ml[i]))];
+                }
+                if (ml) free(ml);
+                SWLog(@"ControlData methods(%u): %@", mc, ms);
+                unsigned int pc = 0;
+                objc_property_t *pl = class_copyPropertyList(DC, &pc);
+                NSMutableString *ps = [NSMutableString string];
+                for (unsigned int i = 0; i < pc && i < 80; i++) {
+                    [ps appendFormat:@"%s ", property_getName(pl[i])];
+                }
+                if (pl) free(pl);
+                SWLog(@"ControlData props(%u): %@", pc, ps);
+            } @catch (NSException *e) { SWLog(@"dump ex %@", e.reason); }
+
+            // Fill the fields the class actually accepts.
             #define SWSET(KEY, VAL) do { \
                 SEL _s=NSSelectorFromString([@"set" stringByAppendingString:KEY]); \
                 if([data respondsToSelector:_s]) { \
                     ((void(*)(id,SEL,id))objc_msgSend)(data,_s,(VAL)); \
                     SWLog(@"set %@ ok", KEY); \
-                } else { SWLog(@"no setter %@", KEY); } \
+                } \
             } while(0)
             if(wrap) SWSET(@"M_oSelectedMessageWrap", wrap);
             if(nativeUrl) SWSET(@"NativeUrl", nativeUrl);
