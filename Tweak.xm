@@ -763,7 +763,9 @@ static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
     [super viewDidLoad];
     self.title = @"自动化功能";
     self.tableView.backgroundColor = SWLightBG();
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"日志" style:UIBarButtonItemStylePlain target:self action:@selector(showLog)];
 }
+- (void)showLog { SWShowDebugLog(self); }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
 
 - (UISwitch *)swForKey:(NSString *)key def:(BOOL)def {
