@@ -317,23 +317,44 @@ static id SWInvokeContactMethod(id obj, SEL sel, long long a, long long b) {
     return nil;
 }
 
+static id SWContactByName(NSString *uid) {
+    if (!uid.length) return nil;
+    id mgr = SWService(@"CContactMgr");
+    if (!mgr) return nil;
+    NSArray *sels = @[@"getContactByName:", @"getContactByNameFromCache:"];
+    for (NSString *sn in sels) {
+        SEL sel = NSSelectorFromString(sn);
+        if ([mgr respondsToSelector:sel]) {
+            @try {
+                id c = [mgr performSelector:sel withObject:uid];
+                if (c) return c;
+            } @catch (NSException *e) {}
+        }
+    }
+    return nil;
+}
+
 static void SWAddContactItems(id array, NSMutableDictionary *map) {
     if (![array isKindOfClass:NSArray.class]) return;
     for (id item in (NSArray *)array) {
         NSString *uid = nil;
+        id contact = item;
         if ([item isKindOfClass:NSString.class]) {
             uid = (NSString *)item;
+            contact = SWContactByName(uid);
         } else {
-            uid = SWKVCString(item, @[@"userName", @"m_nsUserName"]);
+            uid = SWKVCString(item, @[@"userName", @"m_nsUsrName", @"m_nsUserName"]);
         }
         if (!uid.length) continue;
-        NSString *name = [item isKindOfClass:NSString.class] ? uid : SWKVCString(item, @[@"m_nsRemark", @"m_nsNickName", @"nickName", @"remark", @"m_nsAlias"]);
+        NSString *name = SWKVCString(contact, @[@"m_nsRemark", @"m_nsNickName", @"m_nsAliasName", @"nickName", @"remark"]);
         if (!name.length) name = uid;
+        NSString *avatar = SWKVCString(contact, @[@"m_nsHeadImgUrl", @"m_nsHeadHDImgUrl", @"m_nsBrandIconUrl", @"headImgUrl"]);
+        if (![avatar hasPrefix:@"http"]) avatar = @"";
         BOOL group = [uid rangeOfString:@"@chatroom"].location != NSNotFound;
-        if (!group && ![item isKindOfClass:NSString.class]) {
-            @try { id st = [item valueForKey:@"m_uiChatRoomStatus"]; if (st && [st intValue] > 0) group = YES; } @catch (NSException *e) {}
+        if (!group && contact && ![contact isKindOfClass:NSString.class]) {
+            @try { id st = [contact valueForKey:@"m_uiChatRoomStatus"]; if (st && [st intValue] > 0) group = YES; } @catch (NSException *e) {}
         }
-        map[uid] = @{@"id": uid, @"name": name, @"group": @(group)};
+        map[uid] = @{@"id": uid, @"name": name, @"group": @(group), @"avatar": avatar ?: @""};
     }
 }
 
@@ -384,52 +405,128 @@ static NSString *SWSenderSelectionSummary(void) {
 
 @interface SWContactPickerController : UITableViewController
 @property (nonatomic, strong) NSArray *items;
+@property (nonatomic, strong) NSArray *filteredItems;
 @property (nonatomic, strong) NSMutableSet *selected;
+@property (nonatomic, strong) NSMutableDictionary *avatarCache;
+@property (nonatomic, strong) NSMutableSet *loadingAvatars;
+@property (nonatomic, assign) NSInteger filterType;
 @end
 
 @implementation SWContactPickerController
 
-- (instancetype)init {
-    self = [super initWithStyle:UITableViewStylePlain];
-    return self;
+- (instancetype)init { self = [super initWithStyle:UITableViewStylePlain]; return self; }
+
+- (UIImage *)placeholderAvatar:(NSString *)name {
+    CGSize size = CGSizeMake(38, 38);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    uint32_t h = 0;
+    for (NSUInteger i = 0; i < name.length; i++) h = h * 31 + [name characterAtIndex:i];
+    UIColor *c = [UIColor colorWithHue:(h % 360) / 360.0 saturation:0.45 brightness:0.82 alpha:1.0];
+    [c setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0,0,size.width,size.height)] fill];
+    NSString *ch = name.length ? [name substringToIndex:1] : @"?";
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init]; ps.alignment = NSTextAlignmentCenter;
+    NSDictionary *attrs = @{NSFontAttributeName:[UIFont boldSystemFontOfSize:17], NSForegroundColorAttributeName:[UIColor whiteColor], NSParagraphStyleAttributeName:ps};
+    [ch drawInRect:CGRectMake(0, 7, size.width, 24) withAttributes:attrs];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"选择群/联系人";
+    self.tableView.rowHeight = 68;
     self.items = SWLoadContacts();
+    self.avatarCache = [NSMutableDictionary dictionary];
+    self.loadingAvatars = [NSMutableSet set];
     self.selected = [NSMutableSet set];
     for (NSString *x in [swStr(kSenderKW) componentsSeparatedByString:@"|"]) {
         NSString *t = [x stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (t.length) [self.selected addObject:t];
     }
+    self.filterType = 0;
+    [self applyFilter];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(saveSelection)];
     if (!self.items.count) {
         UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
         lab.text = @"未读取到联系人列表，请重启微信后重试";
-        lab.textAlignment = NSTextAlignmentCenter;
-        lab.textColor = [UIColor grayColor];
+        lab.textAlignment = NSTextAlignmentCenter; lab.textColor = [UIColor grayColor];
         self.tableView.tableFooterView = lab;
+    }
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 56)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"全部", @"群聊", @"联系人"]];
+    seg.frame = CGRectMake(16, 10, MAX(200, self.view.bounds.size.width - 32), 36);
+    seg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    seg.selectedSegmentIndex = 0;
+    [seg addTarget:self action:@selector(filterChanged:) forControlEvents:UIControlEventValueChanged];
+    [header addSubview:seg];
+    self.tableView.tableHeaderView = header;
+}
+
+- (void)filterChanged:(UISegmentedControl *)seg {
+    self.filterType = seg.selectedSegmentIndex;
+    [self applyFilter];
+    [self.tableView reloadData];
+}
+
+- (void)applyFilter {
+    if (self.filterType == 0) self.filteredItems = self.items;
+    else if (self.filterType == 1) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSDictionary *it in self.items) if ([it[@"group"] boolValue]) [a addObject:it];
+        self.filteredItems = a;
+    } else {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSDictionary *it in self.items) if (![it[@"group"] boolValue]) [a addObject:it];
+        self.filteredItems = a;
     }
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.items.count; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.filteredItems.count; }
+
+- (void)loadAvatarForUid:(NSString *)uid url:(NSString *)url {
+    if (!url.length || self.avatarCache[uid] || [self.loadingAvatars containsObject:uid]) return;
+    [self.loadingAvatars addObject:uid];
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u) { [self.loadingAvatars removeObject:uid]; return; }
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err){
+        UIImage *img = data.length ? [UIImage imageWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.loadingAvatars removeObject:uid];
+            if (img) self.avatarCache[uid] = img;
+            NSUInteger row = NSNotFound;
+            for (NSUInteger i = 0; i < self.filteredItems.count; i++) {
+                if ([self.filteredItems[i][@"id"] isEqualToString:uid]) { row = i; break; }
+            }
+            if (row != NSNotFound) [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
+        });
+    }];
+    [task resume];
+}
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"contact"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"contact"];
-    NSDictionary *item = self.items[indexPath.row];
+    NSDictionary *item = self.filteredItems[indexPath.row];
     BOOL group = [item[@"group"] boolValue];
-    cell.textLabel.text = group ? [NSString stringWithFormat:@"[群] %@", item[@"name"]] : item[@"name"];
+    NSString *name = item[@"name"] ?: item[@"id"];
+    cell.textLabel.text = group ? [NSString stringWithFormat:@"[群] %@", name] : name;
     cell.detailTextLabel.text = item[@"id"];
+    UIImage *img = self.avatarCache[item[@"id"]];
+    cell.imageView.image = img ?: [self placeholderAvatar:name];
+    cell.imageView.layer.cornerRadius = 19; cell.imageView.layer.masksToBounds = YES;
+    cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+    if (!img) [self loadAvatarForUid:item[@"id"] url:item[@"avatar"]];
     cell.accessoryType = [self.selected containsObject:item[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSString *uid = self.items[indexPath.row][@"id"];
+    NSString *uid = self.filteredItems[indexPath.row][@"id"];
     if ([self.selected containsObject:uid]) [self.selected removeObject:uid];
     else [self.selected addObject:uid];
     [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
