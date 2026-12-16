@@ -8,8 +8,6 @@
 //  All of our own symbols are neutrally named; the only WeChat class/selector
 //  names below are the real ones that must be referenced so the hooks bind.
 
-#import <objc/runtime.h>
-#import <objc/message.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <stdarg.h>
@@ -83,8 +81,24 @@ void SWLog(NSString *fmt, ...) {
 
 #pragma mark - runtime helpers (no private headers required)
 
+static id SWCall0(id obj, NSString *sel){
+    SEL s=NSSelectorFromString(sel);
+    if(!obj || ![obj respondsToSelector:s]) return nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    return [obj performSelector:s];
+#pragma clang diagnostic pop
+}
+static BOOL SWHas(id obj, NSString *sel){ return obj && [obj respondsToSelector:NSSelectorFromString(sel)]; }
 
 // Find a singleton on a class using the common factory names.
+static id SWSingleton(NSString *className){
+    Class c=NSClassFromString(className);
+    if(!c) return nil;
+    NSArray *names=@[@"sharedManager",@"sharedInstance",@"shareInstance",@"sharedLogicMgr",@"shareLogicMgr",@"sharedWCRedEnvelopesLogicMgr"];
+    for(NSString *n in names){ id o=SWCall0(c,n); if(o) return o; }
+    return nil;
+}
 
 #pragma mark - message detection
 
@@ -148,24 +162,6 @@ static BOOL SWIsTargetMessage(id wrap){
 // The reference builds a WCRedEnvelopesControlData with channelId / msgType /
 // nativeUrl / sendId, hands it to WCRedEnvelopesReceiveControlLogic, and then
 // reads m_lTotalAmount / m_lTotalNum / m_lRecAmount / m_lRecNum.
-// Extract the text of the first <tag>...</tag> in the message XML.
-static NSString *SWXMLValue(NSString *xml, NSString *tag){
-    if(!xml.length || !tag.length) return nil;
-    NSString *open=[NSString stringWithFormat:@"<%@>", tag];
-    NSRange r=[xml rangeOfString:open];
-    if(r.location==NSNotFound) return nil;
-    NSUInteger start=r.location+r.length;
-    NSString *close=[NSString stringWithFormat:@"</%@>", tag];
-    NSRange cr=[xml rangeOfString:close options:0 range:NSMakeRange(start, xml.length-start)];
-    if(cr.location==NSNotFound) return nil;
-    NSString *v=[xml substringWithRange:NSMakeRange(start, cr.location-start)];
-    v=[v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    // unwrap <![CDATA[ ... ]]>
-    if([v hasPrefix:@"<![CDATA["] && [v hasSuffix:@"]]>"] && v.length>12)
-        v=[v substringWithRange:NSMakeRange(9, v.length-12)];
-    return v;
-}
-
 static id SWService(NSString *name){
     id center=nil;
     @try{
@@ -185,81 +181,40 @@ static void SWPerform(id wrap){
     if(SWHitAny(content, swStr(kTitleKW))) return;
     if(SWHitAny(sender, swStr(kSenderKW))) return;
 
-    // One envelope = one request. The same message arrives through several
-    // CMessageMgr callbacks; claim it only the first time (keyed by nativeUrl).
-    static NSMutableSet *claimed = nil;
-    if (!claimed) claimed = [NSMutableSet set];
-    NSString *claimKey = SWNativeURL(wrap) ?: @"";
-    if (!claimKey.length) claimKey = [NSString stringWithFormat:@"%@|%@", sender, content];
-    if ([claimed containsObject:claimKey]) return;
-    [claimed addObject:claimKey];
-
     void (^fire)(void) = ^{
         @try{
-            // 1. The real request fields live in the message body XML (<wcpayinfo>).
-            //    m_oWCPayInfoItem is nil for these messages, so parse the XML text.
-            NSString *xml = SWContent(wrap) ?: @"";
-            NSString *nativeUrl=nil,*sendId=nil;
-            NSInteger innerMsgType=1, channelId=1;
-            nativeUrl = SWXMLValue(xml, @"nativeurl");
-            if(!nativeUrl){
-                id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
-                @try{ nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"]; }@catch(__unused NSException *e){}
-            }
-            sendId = SWXMLValue(xml, @"paymsgid");
-            NSString *mt = SWXMLValue(xml, @"msgtype");
-            if(mt) innerMsgType = [mt integerValue];
-            NSString *ch = SWXMLValue(xml, @"channelid");
-            if(ch) channelId = [ch integerValue];
+            // 1. pull the request fields out of the message (same keys the reference uses)
+            id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
+            NSString *nativeUrl=nil,*sendId=nil,*channelId=nil;
+            @try{
+                nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
+                sendId=[payItem valueForKey:@"m_nsPayMsgID"];
+                channelId=[payItem valueForKey:@"m_c2cNativeUrl"];
+            }@catch(__unused NSException *e){}
+            // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
             if(!sendId && nativeUrl){
                 NSURLComponents *c=[NSURLComponents componentsWithString:nativeUrl];
-                for(NSURLQueryItem *q in c.queryItems){
-                    if([q.name isEqualToString:@"sendid"]){ sendId=q.value; break; }
-                }
+                for(NSURLQueryItem *q in c.queryItems){ if([q.name isEqualToString:@"paymsgid"]){ sendId=q.value; break; } }
             }
-            SWLog(@"fields nativeUrl=%ld chars sendId=%@ innerMsgType=%ld channelId=%ld",
-                  (long)nativeUrl.length, sendId?:@"nil", (long)innerMsgType, (long)channelId);
+            NSInteger msgType=49;
+            @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
+            SWLog(@"fields nativeUrl=%@ sendId=%@ msgType=%ld", nativeUrl?[@"..." stringByAppendingString:[nativeUrl substringFromIndex:MAX(0,(NSInteger)nativeUrl.length-40)]]:@"nil", sendId?:@"nil",(long)msgType);
 
             // 2. build the control data exactly like the reference
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
             if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
             id data=[[DC alloc] init];
-            // Dump every setter/selector the class really exposes so we stop guessing.
-            @try {
-                unsigned int mc = 0;
-                Method *ml = class_copyMethodList(DC, &mc);
-                NSMutableString *ms = [NSMutableString string];
-                for (unsigned int i = 0; i < mc && i < 80; i++) {
-                    [ms appendFormat:@"%s ", sel_getName(method_getName(ml[i]))];
-                }
-                if (ml) free(ml);
-                SWLog(@"ControlData methods(%u): %@", mc, ms);
-                unsigned int pc = 0;
-                objc_property_t *pl = class_copyPropertyList(DC, &pc);
-                NSMutableString *ps = [NSMutableString string];
-                for (unsigned int i = 0; i < pc && i < 80; i++) {
-                    [ps appendFormat:@"%s ", property_getName(pl[i])];
-                }
-                if (pl) free(pl);
-                SWLog(@"ControlData props(%u): %@", pc, ps);
-            } @catch (NSException *e) { SWLog(@"dump ex %@", e.reason); }
-
-            // Fill the fields the class actually accepts.
-            #define SWSET(KEY, VAL) do { \
-                SEL _s=NSSelectorFromString([@"set" stringByAppendingString:KEY]); \
-                if([data respondsToSelector:_s]) { \
-                    ((void(*)(id,SEL,id))objc_msgSend)(data,_s,(VAL)); \
-                    SWLog(@"set %@ ok", KEY); \
-                } \
-            } while(0)
-            if(wrap) SWSET(@"M_oSelectedMessageWrap", wrap);
-            if(nativeUrl) SWSET(@"NativeUrl", nativeUrl);
-            if(sendId) SWSET(@"SendId", sendId);
-            if(nativeUrl) SWSET(@"M_c2cNativeUrl", nativeUrl);
-            if(sendId) SWSET(@"M_nsPayMsgID", sendId);
-            SWSET(@"MsgType", @(innerMsgType));
-            SWSET(@"ChannelId", @(channelId));
-            #undef SWSET
+            NSDictionary *kv=@{@"m_oSelectedMessageWrap":wrap?:[NSNull null],
+                              @"nativeUrl":nativeUrl?:[NSNull null],
+                              @"sendId":sendId?:[NSNull null],
+                              @"channelId":@"channelId",
+                              @"msgType":@(msgType)};
+            for(NSString *k in kv){
+                id v=kv[k]; if(!v || v==[NSNull null]) continue;
+                @try{ [data setValue:v forKey:k]; }@catch(__unused NSException *e){ SWLog(@"skip key %@",k); }
+            }
+            SEL setWrap=NSSelectorFromString(@"setM_oSelectedMessageWrap:");
+            if([data respondsToSelector:setWrap] && wrap) ((void(*)(id,SEL,id))objc_msgSend)(data,setWrap,wrap);
             SWLog(@"controlData built: %@", NSStringFromClass([data class]));
 
             // 3. hand to the receive logic and start
@@ -273,18 +228,10 @@ static void SWPerform(id wrap){
             if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
             SEL initSel=NSSelectorFromString(@"initWithData:");
             if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
-            // startLogic is the proven claim entry, but it shows the envelope
-            // view. Run it on the main thread so it never crashes, and let the
-            // view hook below suppress the UI.
             SEL start=NSSelectorFromString(@"startLogic");
             SWLog(@"logic=%@ responds startLogic=%d", NSStringFromClass([logic class]), (int)[logic respondsToSelector:start]);
-            if([logic respondsToSelector:start]){
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    @try { ((void(*)(id,SEL))objc_msgSend)(logic,start); }
-                    @catch(NSException *e){ SWLog(@"startLogic ex %@", e.reason); }
-                });
-                SWLog(@"startLogic queued on main thread");
-            }
+            if([logic respondsToSelector:start]) ((void(*)(id,SEL))objc_msgSend)(logic,start);
+            SWLog(@"request dispatched");
         }@catch(NSException *e){
             SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
@@ -531,20 +478,38 @@ static void SWPresentSettings(id fromVC) {
 // action is invoked on its delegate. Hook that refresh and do the same.
 %hook WCRedEnvelopesReceiveHomeView
 
-- (void)refreshViewWithData:(id)data {
-    %orig;
-    if (swOn() && swAuto()) {
-        SWLog(@"refresh seen (silent mode: no UI action)");
-    }
-}
-
 - (void)didMoveToWindow {
     %orig;
     if (swOn() && swAuto()) {
-        SWLog(@"home view attached to window -> hiding");
         UIView *v = (UIView *)self;
         v.hidden = YES;
         v.alpha = 0;
+        SWLog(@"home view hidden");
+    }
+}
+
+- (void)refreshViewWithData:(id)data {
+    %orig;
+    if (!swOn() || !swAuto()) return;
+
+    // Simulate a real tap on the "open" button. A manual tap is proven to work,
+    // so sending the button's own TouchUpInside action runs the exact same,
+    // correct chain (state -> request -> claim).
+    static NSDate *lastAutoOpen = nil;
+    NSDate *now = [NSDate date];
+    if (lastAutoOpen && [now timeIntervalSinceDate:lastAutoOpen] < 1.0) return;
+    lastAutoOpen = now;
+
+    @try {
+        UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
+        if (!btn) {
+            SWLog(@"auto: openRedEnvelopesButton not found");
+            return;
+        }
+        SWLog(@"auto: simulating tap on %@", NSStringFromClass([btn class]));
+        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+    } @catch (NSException *e) {
+        SWLog(@"auto: tap exception %@", e);
     }
 }
 
@@ -552,11 +517,6 @@ static void SWPresentSettings(id fromVC) {
 
 // The real receive logic controller: hook its entry points to capture the
 // instance, then trigger the open action on it.
-// Silent mode: never present the envelope detail page on screen.
-// NOTE: do NOT block presentViewController globally - that also kills the
-// user's own manual taps. Silent claiming is handled in the home-view hooks.
-
-
 %hook WCRedEnvelopesReceiveControlLogic
 
 - (void)startLogic {
