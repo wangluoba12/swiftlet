@@ -909,7 +909,6 @@ static UIView *SWDCard(UIView *content) {
 }
 
 - (void)refreshValues {
-    NSInteger count = [[SWDefaults() objectForKey:kClaimCount] integerValue];
     double total = [[SWDefaults() objectForKey:kClaimTotal] doubleValue];
     NSString *scope = swScope() == 0 ? @"全局" : (swScope() == 2 ? @"指定" : @"过滤");
     if (self.headerSubtitle) self.headerSubtitle.text = [NSString stringWithFormat:@"%@ · 累计 %.2f元", scope, total];
