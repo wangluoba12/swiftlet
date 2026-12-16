@@ -76,7 +76,10 @@ static void SWDumpObject(NSString *tag, id obj) {
         if ([obj isKindOfClass:NSDictionary.class]) {
             for (id k in (NSDictionary *)obj) {
                 id val = [(NSDictionary *)obj objectForKey:k];
-                NSString *v = [val isKindOfClass:NSString.class] ? val : NSStringFromClass([val class]);
+                NSString *v = nil;
+                if ([val isKindOfClass:NSString.class]) v = val;
+                else if ([val isKindOfClass:NSNumber.class]) v = [NSString stringWithFormat:@"%@ <%@>", val, NSStringFromClass([val class])];
+                else v = NSStringFromClass([val class]);
                 if (v.length > 300) v = [v substringToIndex:300];
                 SWLog(@"%@[%@] = %@", tag, k, v);
             }
@@ -586,6 +589,14 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)retryOpenRedEnvelopesRequest {
     SWLog(@"[CAPTURE] retryOpenRedEnvelopesRequest called");
+    %orig;
+}
+
+// 子代理指出的关键：领前查询响应在这里解析出 timingIdentifier
+- (void)OnReceiverQueryRedEnvelopesRequest:(id)response Error:(id)err {
+    SWLog(@"[CAPTURE] === OnReceiverQueryRedEnvelopesRequest ===");
+    SWDumpObject(@"[CAPTURE] recvResp", response);
+    SWLog(@"[CAPTURE] recvErr=%@", err);
     %orig;
 }
 
