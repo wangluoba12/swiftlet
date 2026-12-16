@@ -90,16 +90,8 @@ static id SWCall0(id obj, NSString *sel){
     return [obj performSelector:s];
 #pragma clang diagnostic pop
 }
-static BOOL SWHas(id obj, NSString *sel){ return obj && [obj respondsToSelector:NSSelectorFromString(sel)]; }
 
 // Find a singleton on a class using the common factory names.
-static id SWSingleton(NSString *className){
-    Class c=NSClassFromString(className);
-    if(!c) return nil;
-    NSArray *names=@[@"sharedManager",@"sharedInstance",@"shareInstance",@"sharedLogicMgr",@"shareLogicMgr",@"sharedWCRedEnvelopesLogicMgr"];
-    for(NSString *n in names){ id o=SWCall0(c,n); if(o) return o; }
-    return nil;
-}
 
 #pragma mark - message detection
 
