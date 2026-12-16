@@ -167,6 +167,15 @@ static void SWPerform(id wrap){
     if(SWHitAny(content, swStr(kTitleKW))) return;
     if(SWHitAny(sender, swStr(kSenderKW))) return;
 
+    // One envelope = one request. The same message arrives through several
+    // CMessageMgr callbacks; claim it only the first time (keyed by nativeUrl).
+    static NSMutableSet *claimed = nil;
+    if (!claimed) claimed = [NSMutableSet set];
+    NSString *claimKey = SWNativeURL(wrap) ?: @"";
+    if (!claimKey.length) claimKey = [NSString stringWithFormat:@"%@|%@", sender, content];
+    if ([claimed containsObject:claimKey]) return;
+    [claimed addObject:claimKey];
+
     void (^fire)(void) = ^{
         @try{
             // 1. pull the request fields out of the message (same keys the reference uses)
