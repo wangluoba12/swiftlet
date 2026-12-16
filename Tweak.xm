@@ -697,17 +697,21 @@ static void SWPerform(id wrap){
 
 #pragma mark - settings controller
 
-static UIColor *SWDarkBG(void) { return [UIColor colorWithRed:0.035 green:0.055 blue:0.075 alpha:1]; }
-static UIColor *SWDarkCard(void) { return [UIColor colorWithRed:0.075 green:0.110 blue:0.145 alpha:1]; }
-static UIColor *SWDarkBorder(void) { return [UIColor colorWithRed:0.14 green:0.22 blue:0.29 alpha:1]; }
-static UIColor *SWTeal(void) { return [UIColor colorWithRed:0.0 green:0.80 blue:0.70 alpha:1]; }
+static UIColor *SWLightBG(void) { return [UIColor colorWithRed:0.95 green:0.95 blue:0.97 alpha:1]; }
+static UIColor *SWLightCard(void) { return [UIColor colorWithRed:0.97 green:0.97 blue:0.985 alpha:1]; }
+static UIColor *SWLightBorder(void) { return [UIColor colorWithRed:0.84 green:0.85 blue:0.88 alpha:1]; }
+static UIColor *SWGreen(void) { return [UIColor colorWithRed:0.0 green:0.78 blue:0.58 alpha:1]; }
 
-@interface SWSettingsController : UIViewController
+@interface SWSettingsController : UIViewController <UISearchBarDelegate>
 @property (nonatomic, strong) UIScrollView *scroll;
-@property (nonatomic, strong) UILabel *headerSubtitle;
+@property (nonatomic, strong) UIStackView *gridStack;
+@property (nonatomic, strong) NSArray *allItems;
+@property (nonatomic, strong) NSArray *visibleItems;
 @property (nonatomic, strong) UISwitch *autoSwitch;
-@property (nonatomic, strong) UIButton *delayButton;
-@property (nonatomic, strong) NSMutableDictionary *gridButtons;
+@property (nonatomic, strong) UILabel *headerSubtitle;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, copy) NSString *searchText;
+@property (nonatomic, assign) NSInteger layoutMode; // 0=列表, 1=抽屉/网格
 @end
 
 static void SWShowDebugLog(id fromVC);
@@ -718,137 +722,173 @@ static void SWShowDebugLog(id fromVC);
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"利是控制台";
-    self.view.backgroundColor = SWDarkBG();
-    self.gridButtons = [NSMutableDictionary dictionary];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePressed)];
+    self.title = @"Swiftlet";
+    self.view.backgroundColor = SWLightBG();
+    self.layoutMode = 1;
+    self.searchText = @"";
+    [self buildItems];
+    self.visibleItems = self.allItems;
     [self buildUI];
 }
-- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self refreshValues]; }
-- (void)closePressed { [self dismissViewControllerAnimated:YES completion:nil]; }
-
-static UILabel *SWDLabel(NSString *text, UIFont *font, UIColor *color) {
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self applySearch]; [self refreshValues]; }
+- (void)buildItems {
+    self.allItems = @[
+        @{@"icon":@"⚡", @"title":@"自动领利是", @"key":kOn, @"kind":@"toggle"},
+        @{@"icon":@"🎚", @"title":@"领取方式", @"key":@"mode", @"kind":@"action"},
+        @{@"icon":@"⏱", @"title":@"延时领取", @"key":@"delay", @"kind":@"action"},
+        @{@"icon":@"🎯", @"title":@"对谁生效", @"key":@"scope", @"kind":@"action"},
+        @{@"icon":@"📇", @"title":@"指定对象", @"key":@"contacts", @"kind":@"action"},
+        @{@"icon":@"🏷", @"title":@"标题过滤", @"key":kTitleFilter, @"kind":@"toggle"},
+        @{@"icon":@"🔀", @"title":@"关键词规则", @"key":@"kwmode", @"kind":@"action"},
+        @{@"icon":@"✏️", @"title":@"红包关键词", @"key":@"keywords", @"kind":@"action"},
+        @{@"icon":@"👤", @"title":@"wxid 过滤", @"key":kSenderFilter, @"kind":@"toggle"},
+        @{@"icon":@"💬", @"title":@"不领私聊", @"key":kNoPrivate, @"kind":@"toggle"},
+        @{@"icon":@"🚫", @"title":@"不领自己", @"key":kNoSelf, @"kind":@"toggle"},
+        @{@"icon":@"⛔", @"title":@"不同时领", @"key":kNoConcurrent, @"kind":@"toggle"},
+        @{@"icon":@"🎧", @"title":@"后台保活", @"key":kKeepAlive, @"kind":@"toggle"},
+        @{@"icon":@"💌", @"title":@"领后回复", @"key":kReplyAfter, @"kind":@"toggle"},
+        @{@"icon":@"🔔", @"title":@"弹窗提醒", @"key":kPopup, @"kind":@"toggle"},
+        @{@"icon":@"🤖", @"title":@"AI 回复", @"key":kAI, @"kind":@"toggle"},
+        @{@"icon":@"📤", @"title":@"转发结果", @"key":kForward, @"kind":@"toggle"},
+        @{@"icon":@"📣", @"title":@"播报通知", @"key":kVoice, @"kind":@"toggle"},
+        @{@"icon":@"📊", @"title":@"领取日志", @"key":@"log", @"kind":@"action"},
+        @{@"icon":@"ℹ️", @"title":@"关于", @"key":@"about", @"kind":@"action"}
+    ];
+}
+static UILabel *SWLLabel(NSString *text, UIFont *font, UIColor *color) {
     UILabel *l = [[UILabel alloc] init];
     l.text = text; l.font = font; l.textColor = color; l.numberOfLines = 0;
     l.translatesAutoresizingMaskIntoConstraints = NO;
     return l;
 }
-static UIView *SWDCard(UIView *content) {
+- (UIView *)headerCard {
     UIView *card = [[UIView alloc] init];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = SWDarkCard();
-    card.layer.cornerRadius = 14; card.layer.borderWidth = 1; card.layer.borderColor = SWDarkBorder().CGColor;
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:content];
+    card.backgroundColor = SWLightCard();
+    card.layer.cornerRadius = 20; card.layer.borderWidth = 1; card.layer.borderColor = SWLightBorder().CGColor;
+    self.statusLabel = SWLLabel(@"● 运行正常 · 正常用户", [UIFont systemFontOfSize:12], SWGreen());
+    UILabel *avatar = SWLLabel(@"🧧", [UIFont systemFontOfSize:38], [UIColor redColor]);
+    avatar.textAlignment = NSTextAlignmentCenter;
+    avatar.backgroundColor = [UIColor colorWithRed:1 green:0.94 blue:0.88 alpha:1];
+    avatar.layer.cornerRadius = 22; avatar.layer.masksToBounds = YES;
+    UILabel *name = SWLLabel(@"你好，Swiftlet", [UIFont boldSystemFontOfSize:22], [UIColor darkTextColor]);
+    self.headerSubtitle = SWLLabel(@"微信号 · 本地环境", [UIFont systemFontOfSize:12], [UIColor grayColor]);
+    UIStackView *info = [[UIStackView alloc] initWithArrangedSubviews:@[name, self.headerSubtitle]];
+    info.axis = UILayoutConstraintAxisVertical; info.spacing = 4;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[avatar, info]];
+    row.axis = UILayoutConstraintAxisHorizontal; row.alignment = UIStackViewAlignmentCenter; row.spacing = 14;
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusLabel, row]];
+    all.axis = UILayoutConstraintAxisVertical; all.spacing = 12; all.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:all];
     [NSLayoutConstraint activateConstraints:@[
-        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
-        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
-        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
-        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10]
+        [all.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [all.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [all.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
+        [all.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+        [avatar.widthAnchor constraintEqualToConstant:62], [avatar.heightAnchor constraintEqualToConstant:62]
     ]];
     return card;
 }
-
-- (UIView *)headerCard {
-    UILabel *title = SWDLabel(@"利是控制台", [UIFont boldSystemFontOfSize:22], [UIColor whiteColor]);
-    self.headerSubtitle = SWDLabel(@"", [UIFont systemFontOfSize:12], [UIColor colorWithWhite:0.65 alpha:1]);
-    UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.headerSubtitle]];
-    text.axis = UILayoutConstraintAxisVertical; text.spacing = 4;
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.on = swOn(); sw.onTintColor = SWTeal();
-    [sw addTarget:self action:@selector(autoToggle:) forControlEvents:UIControlEventValueChanged];
-    self.autoSwitch = sw;
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[text, sw]];
+- (UIView *)searchBarView {
+    UISearchBar *sb = [[UISearchBar alloc] init];
+    sb.placeholder = @"搜索插件功能";
+    sb.delegate = self;
+    sb.searchBarStyle = UISearchBarStyleMinimal;
+    sb.backgroundColor = [UIColor colorWithRed:0.91 green:0.92 blue:0.95 alpha:1];
+    sb.layer.cornerRadius = 12; sb.layer.masksToBounds = YES;
+    sb.translatesAutoresizingMaskIntoConstraints = NO;
+    [sb.heightAnchor constraintEqualToConstant:46].active = YES;
+    return sb;
+}
+- (UIView *)featureHeader {
+    UILabel *l = SWLLabel(@"功能中心", [UIFont boldSystemFontOfSize:15], [UIColor colorWithWhite:0.35 alpha:1]);
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"列表", @"抽屉"]];
+    seg.selectedSegmentIndex = self.layoutMode;
+    [seg addTarget:self action:@selector(layoutChanged:) forControlEvents:UIControlEventValueChanged];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[l, seg]];
     row.axis = UILayoutConstraintAxisHorizontal; row.alignment = UIStackViewAlignmentCenter; row.spacing = 10;
-    return SWDCard(row);
+    return row;
 }
-
-- (UIView *)modeCard {
-    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"安全稳定", @"快人一步"]];
-    seg.selectedSegmentIndex = swMode() == 1 ? 1 : 0;
-    [seg addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
-    UILabel *label = SWDLabel(@"延时", [UIFont systemFontOfSize:12], [UIColor colorWithWhite:0.65 alpha:1]);
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b setTitle:[NSString stringWithFormat:@"%.2f", swDelay()] forState:UIControlStateNormal];
-    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    b.backgroundColor = [UIColor colorWithRed:0.10 green:0.15 blue:0.20 alpha:1];
-    b.layer.cornerRadius = 8; b.layer.borderWidth = 1; b.layer.borderColor = SWDarkBorder().CGColor;
-    b.titleLabel.font = [UIFont systemFontOfSize:14];
-    [b addTarget:self action:@selector(editDelay) forControlEvents:UIControlEventTouchUpInside];
-    self.delayButton = b;
-    [b.widthAnchor constraintEqualToConstant:64].active = YES;
-    [b.heightAnchor constraintEqualToConstant:34].active = YES;
-    UILabel *unit = SWDLabel(@"s", [UIFont systemFontOfSize:12], [UIColor colorWithWhite:0.65 alpha:1]);
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[seg, label, b, unit]];
-    row.axis = UILayoutConstraintAxisHorizontal; row.alignment = UIStackViewAlignmentCenter; row.spacing = 8;
-    return SWDCard(row);
-}
-
-- (UIView *)scopeCard {
-    UILabel *label = SWDLabel(@"对谁生效", [UIFont systemFontOfSize:12], [UIColor colorWithWhite:0.65 alpha:1]);
-    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"全局", @"过滤", @"指定"]];
-    seg.selectedSegmentIndex = MIN(MAX(swScope(), 0), 2);
-    [seg addTarget:self action:@selector(scopeChanged:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, seg]];
-    row.axis = UILayoutConstraintAxisHorizontal; row.alignment = UIStackViewAlignmentCenter; row.spacing = 12;
-    return SWDCard(row);
-}
-
 - (BOOL)isToggleKey:(NSString *)key {
     if (!key.length) return NO;
-    return [key isEqualToString:kReplyAfter] || [key isEqualToString:kAI] || [key isEqualToString:kVoice] ||
-           [key isEqualToString:kNoPrivate] || [key isEqualToString:kNoSelf] || [key isEqualToString:kNoConcurrent] ||
-           [key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter] || [key isEqualToString:kPopup] ||
-           [key isEqualToString:kForward] || [key isEqualToString:kKeepAlive];
+    return [key isEqualToString:kOn] || [key isEqualToString:kReplyAfter] || [key isEqualToString:kAI] ||
+           [key isEqualToString:kVoice] || [key isEqualToString:kNoPrivate] || [key isEqualToString:kNoSelf] ||
+           [key isEqualToString:kNoConcurrent] || [key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter] ||
+           [key isEqualToString:kPopup] || [key isEqualToString:kForward] || [key isEqualToString:kKeepAlive];
 }
-- (BOOL)defaultForToggle:(NSString *)key {
-    return ([key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter]);
+- (BOOL)defaultStart:(NSString *)key {
+    return [key isEqualToString:kOn] || [key isEqualToString:kTitleFilter] || [key isEqualToString:kSenderFilter];
 }
-- (void)styleGridButton:(UIButton *)b selected:(BOOL)selected {
-    b.layer.cornerRadius = 12; b.layer.borderWidth = 1.2;
-    b.layer.borderColor = (selected ? SWTeal() : SWDarkBorder()).CGColor;
-    b.backgroundColor = selected ? [UIColor colorWithRed:0.06 green:0.20 blue:0.17 alpha:1] : [UIColor colorWithRed:0.075 green:0.110 blue:0.145 alpha:1];
-    [b setTitleColor:(selected ? [UIColor whiteColor] : [UIColor colorWithWhite:0.68 alpha:1]) forState:UIControlStateNormal];
+- (NSString *)titleForItem:(NSDictionary *)item {
+    NSString *icon = item[@"icon"], *title = item[@"title"], *key = item[@"key"];
+    if ([key isEqualToString:@"mode"]) return [NSString stringWithFormat:@"%@\n领取方式·%@", icon, swMode()==1?@"快":@"稳"];
+    if ([key isEqualToString:@"delay"]) return [NSString stringWithFormat:@"%@\n延时 %.2fs", icon, swDelay()];
+    if ([key isEqualToString:@"scope"]) return [NSString stringWithFormat:@"%@\n%@", icon, swScope()==0?@"全局":(swScope()==2?@"指定":@"过滤")];
+    if ([key isEqualToString:@"kwmode"]) return [NSString stringWithFormat:@"%@\n关键词·%@", icon, swKeywordMode()==1?@"只抢":@"不抢"];
+    if ([key isEqualToString:@"contacts"]) return [NSString stringWithFormat:@"%@\n指定对象", icon];
+    if ([key isEqualToString:@"keywords"]) return [NSString stringWithFormat:@"%@\n关键词设置", icon];
+    if ([key isEqualToString:@"log"]) return [NSString stringWithFormat:@"%@\n领取日志", icon];
+    return [NSString stringWithFormat:@"%@\n%@", icon, title];
 }
-- (UIButton *)gridButton:(NSString *)icon title:(NSString *)title key:(NSString *)key {
+- (void)styleButton:(UIButton *)b selected:(BOOL)selected compact:(BOOL)compact {
+    b.layer.cornerRadius = 12;
+    b.layer.borderWidth = 1;
+    b.layer.borderColor = (selected ? SWGreen() : SWLightBorder()).CGColor;
+    b.backgroundColor = selected ? [UIColor colorWithRed:0.87 green:0.98 blue:0.94 alpha:1] : SWLightCard();
+    [b setTitleColor:(selected ? [UIColor colorWithRed:0.0 green:0.45 blue:0.35 alpha:1] : [UIColor darkTextColor]) forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:(compact ? 15 : 13) weight:UIFontWeightMedium];
+    b.titleLabel.textAlignment = NSTextAlignmentCenter;
+    b.titleLabel.numberOfLines = compact ? 1 : 2;
+}
+- (UIButton *)buttonForItem:(NSDictionary *)item compact:(BOOL)compact {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.translatesAutoresizingMaskIntoConstraints = NO;
-    b.titleLabel.numberOfLines = 2; b.titleLabel.textAlignment = NSTextAlignmentCenter;
-    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    [b setTitle:[NSString stringWithFormat:@"%@\n%@", icon, title] forState:UIControlStateNormal];
-    b.accessibilityIdentifier = key;
+    NSString *title = [self titleForItem:item];
+    if (compact) title = [title stringByReplacingOccurrencesOfString:@"\n" withString:@"  "];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.accessibilityIdentifier = item[@"key"];
     [b addTarget:self action:@selector(gridTapped:) forControlEvents:UIControlEventTouchUpInside];
-    [b.heightAnchor constraintEqualToConstant:84].active = YES;
-    [self styleGridButton:b selected:([self isToggleKey:key] && swBool(key, [self defaultForToggle:key]))];
-    if (key.length) self.gridButtons[key] = b;
+    BOOL sel = [self isToggleKey:item[@"key"]] && swBool(item[@"key"], [self defaultStart:item[@"key"]]);
+    [self styleButton:b selected:sel compact:compact];
+    [b.heightAnchor constraintEqualToConstant:(compact ? 48 : 84)].active = YES;
     return b;
 }
-- (UIView *)gridRows {
-    NSArray *rows = @[
-        @[@[@"💬",@"领后回复",kReplyAfter], @[@"🤖",@"AI回复",kAI], @[@"📣",@"播报通知",kVoice]],
-        @[@[@"💬",@"不领私聊",kNoPrivate], @[@"🚫",@"不领自己",kNoSelf], @[@"⌛",@"不同时领",kNoConcurrent]],
-        @[@[@"🏷",@"标题过滤",kTitleFilter], @[@"🪪",@"wxid过滤",kSenderFilter], @[@"🔔",@"弹窗提醒",kPopup]],
-        @[@[@"📤",@"转发结果",kForward], @[@"📋",@"领取日志",@"log"], @[@"🎯",@"指定对象",@"contacts"]],
-        @[@[@"🎧",@"后台保活",kKeepAlive], @[@"🔀",@"关键词规则",@"kwmode"], @[@"✏️",@"红包关键词",@"keywords"]]
-    ];
-    UIStackView *vertical = [[UIStackView alloc] init];
-    vertical.axis = UILayoutConstraintAxisVertical; vertical.spacing = 10; vertical.translatesAutoresizingMaskIntoConstraints = NO;
-    for (NSArray *r in rows) {
-        NSMutableArray *btns = [NSMutableArray array];
-        for (NSArray *item in r) {
-            [btns addObject:[self gridButton:item[0] title:item[1] key:item[2]]];
-        }
-        UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:btns];
-        hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually;
-        [vertical addArrangedSubview:hr];
+- (void)rebuildGrid {
+    if (!self.gridStack) return;
+    for (UIView *v in [self.gridStack.arrangedSubviews copy]) {
+        [self.gridStack removeArrangedSubview:v]; [v removeFromSuperview];
     }
-    return vertical;
+    NSArray *items = self.visibleItems;
+    if (!items.count) {
+        UILabel *l = SWLLabel(@"没有匹配的功能", [UIFont systemFontOfSize:13], [UIColor grayColor]);
+        l.textAlignment = NSTextAlignmentCenter;
+        [self.gridStack addArrangedSubview:l];
+        return;
+    }
+    if (self.layoutMode == 0) {
+        for (NSDictionary *it in items) [self.gridStack addArrangedSubview:[self buttonForItem:it compact:YES]];
+    } else {
+        NSMutableArray *row = [NSMutableArray array];
+        for (NSDictionary *it in items) {
+            [row addObject:[self buttonForItem:it compact:NO]];
+            if (row.count == 3) {
+                UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:row];
+                hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually;
+                [self.gridStack addArrangedSubview:hr]; [row removeAllObjects];
+            }
+        }
+        if (row.count) {
+            while (row.count < 3) [row addObject:[[UIView alloc] init]];
+            UIStackView *hr = [[UIStackView alloc] initWithArrangedSubviews:row];
+            hr.axis = UILayoutConstraintAxisHorizontal; hr.spacing = 10; hr.distribution = UIStackViewDistributionFillEqually;
+            [self.gridStack addArrangedSubview:hr];
+        }
+    }
 }
-
 - (void)buildUI {
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    scroll.backgroundColor = SWDarkBG(); scroll.alwaysBounceVertical = YES;
+    scroll.backgroundColor = SWLightBG(); scroll.alwaysBounceVertical = YES;
     [self.view addSubview:scroll]; self.scroll = scroll;
     UIView *content = [[UIView alloc] init]; content.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:content];
@@ -859,88 +899,102 @@ static UIView *SWDCard(UIView *content) {
         [content.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
         [content.widthAnchor constraintEqualToAnchor:scroll.widthAnchor]
     ]];
+    self.gridStack = [[UIStackView alloc] init];
+    self.gridStack.axis = UILayoutConstraintAxisVertical; self.gridStack.spacing = 10; self.gridStack.translatesAutoresizingMaskIntoConstraints = NO;
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self headerCard], [self modeCard], [self scopeCard], [self gridRows]
+        [self headerCard], [self searchBarView], [self featureHeader], self.gridStack
     ]];
     stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12],
         [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12],
-        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
-        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20]
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:12],
+        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-30]
     ]];
-    // 底部按钮与版本
-    UIButton *log = [self bottomButton:@"📋 查看日志" action:@selector(showLog)];
-    UIButton *about = [self bottomButton:@"ℹ️ 关于" action:@selector(showAbout)];
-    UIStackView *bottom = [[UIStackView alloc] initWithArrangedSubviews:@[log, about]];
-    bottom.axis = UILayoutConstraintAxisHorizontal; bottom.distribution = UIStackViewDistributionFillEqually; bottom.spacing = 10;
-    [content addSubview:bottom];
+    UILabel *footer = SWLLabel(@"Swiftlet · 本地运行\n版本 1.0.0 · Designed for WeChat 8.0.81", [UIFont systemFontOfSize:11], [UIColor grayColor]);
+    footer.textAlignment = NSTextAlignmentCenter;
+    [content addSubview:footer];
     [NSLayoutConstraint activateConstraints:@[
-        [bottom.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12],
-        [bottom.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12],
-        [bottom.topAnchor constraintEqualToAnchor:stack.bottomAnchor constant:12],
-        [bottom.heightAnchor constraintEqualToConstant:44]
+        [footer.topAnchor constraintEqualToAnchor:stack.bottomAnchor constant:20],
+        [footer.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12],
+        [footer.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12],
+        [footer.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-16]
     ]];
-    UILabel *ver = SWDLabel(@"版本 1.0.0", [UIFont systemFontOfSize:11], [UIColor colorWithWhite:0.45 alpha:1]);
-    ver.textAlignment = NSTextAlignmentCenter;
-    [content addSubview:ver];
-    [NSLayoutConstraint activateConstraints:@[
-        [ver.topAnchor constraintEqualToAnchor:bottom.bottomAnchor constant:10],
-        [ver.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
-        [ver.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-12]
-    ]];
+    [self rebuildGrid];
 }
-- (UIButton *)bottomButton:(NSString *)title action:(SEL)action {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    b.backgroundColor = SWDarkCard(); b.layer.cornerRadius = 12; b.layer.borderWidth = 1; b.layer.borderColor = SWDarkBorder().CGColor;
-    [b setTitle:title forState:UIControlStateNormal]; [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:13];
-    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-
-- (void)refreshValues {
-    double total = [[SWDefaults() objectForKey:kClaimTotal] doubleValue];
-    NSString *scope = swScope() == 0 ? @"全局" : (swScope() == 2 ? @"指定" : @"过滤");
-    if (self.headerSubtitle) self.headerSubtitle.text = [NSString stringWithFormat:@"%@ · 累计 %.2f元", scope, total];
-    if (self.autoSwitch) self.autoSwitch.on = swOn();
-    if (self.delayButton) [self.delayButton setTitle:[NSString stringWithFormat:@"%.2f", swDelay()] forState:UIControlStateNormal];
-    for (NSString *key in self.gridButtons) {
-        UIButton *b = self.gridButtons[key];
-        if ([self isToggleKey:key]) [self styleGridButton:b selected:swBool(key, [self defaultForToggle:key])];
+- (void)applySearch {
+    NSString *q = [self.searchText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (!q.length) self.visibleItems = self.allItems;
+    else {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSDictionary *it in self.allItems) {
+            NSString *t = [it[@"title"] lowercaseString];
+            if ([t rangeOfString:q].location != NSNotFound) [a addObject:it];
+        }
+        self.visibleItems = a;
     }
+    [self rebuildGrid];
 }
-- (void)autoToggle:(UISwitch *)sw {
-    [SWDefaults() setBool:sw.on forKey:kOn]; [SWDefaults() setBool:sw.on forKey:kAuto]; [SWDefaults() synchronize];
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    self.searchText = searchText ?: @"";
+    [self applySearch];
 }
-- (void)modeChanged:(UISegmentedControl *)seg {
-    [SWDefaults() setInteger:seg.selectedSegmentIndex forKey:kMode]; [SWDefaults() synchronize];
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
+- (void)layoutChanged:(UISegmentedControl *)seg {
+    self.layoutMode = seg.selectedSegmentIndex;
+    [self rebuildGrid];
 }
-- (void)scopeChanged:(UISegmentedControl *)seg {
-    [SWDefaults() setInteger:seg.selectedSegmentIndex forKey:kScope]; [SWDefaults() synchronize];
-}
-- (void)editDelay {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"延时领取" message:@"单位：秒，0 - 60" preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.keyboardType = UIKeyboardTypeDecimalPad; tf.text = [NSString stringWithFormat:@"%.2f", swDelay()]; }];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        double v = [a.textFields.firstObject.text doubleValue]; if (v < 0) v = 0; if (v > 60) v = 60;
-        [SWDefaults() setDouble:v forKey:kDelay]; [SWDefaults() synchronize]; [self refreshValues];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
+- (void)refreshValues {
+    if (self.statusLabel) self.statusLabel.text = swOn() ? @"● 运行正常 · 正常用户" : @"● 已停用 · 正常用户";
+    if (self.statusLabel) self.statusLabel.textColor = swOn() ? SWGreen() : [UIColor grayColor];
+    if (self.headerSubtitle) {
+        NSInteger count = [[SWDefaults() objectForKey:kClaimCount] integerValue];
+        double total = [[SWDefaults() objectForKey:kClaimTotal] doubleValue];
+        self.headerSubtitle.text = [NSString stringWithFormat:@"微信号 · 本地环境 · 已领 %ld 次 / %.2f 元", (long)count, total];
+    }
+    [self rebuildGrid];
 }
 - (void)gridTapped:(UIButton *)b {
     NSString *key = b.accessibilityIdentifier;
+    if ([key isEqualToString:kOn] || [self isToggleKey:key]) {
+        BOOL newVal = !swBool(key, [self defaultStart:key]);
+        [SWDefaults() setBool:newVal forKey:key];
+        if ([key isEqualToString:kOn]) [SWDefaults() setBool:newVal forKey:kAuto];
+        if ([key isEqualToString:kKeepAlive]) {
+            if (newVal) { if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) SWStartKeepAlive(); }
+            else SWStopKeepAlive();
+        }
+        [SWDefaults() synchronize]; [self refreshValues]; return;
+    }
+    if ([key isEqualToString:@"mode"]) {
+        [SWDefaults() setInteger:(swMode()==1?0:1) forKey:kMode]; [SWDefaults() synchronize]; [self refreshValues]; return;
+    }
+    if ([key isEqualToString:@"delay"]) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"延时领取" message:@"单位：秒，范围 0 - 60" preferredStyle:UIAlertControllerStyleAlert];
+        [a addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.keyboardType = UIKeyboardTypeDecimalPad; tf.text = [NSString stringWithFormat:@"%.2f", swDelay()]; }];
+        [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+            double v = [a.textFields.firstObject.text doubleValue]; if (v < 0) v = 0; if (v > 60) v = 60;
+            [SWDefaults() setDouble:v forKey:kDelay]; [SWDefaults() synchronize]; [self refreshValues];
+        }]];
+        [self presentViewController:a animated:YES completion:nil]; return;
+    }
+    if ([key isEqualToString:@"scope"]) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"对谁生效" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        NSArray *names = @[@"全局", @"过滤", @"指定"];
+        for (NSInteger i = 0; i < 3; i++) {
+            [a addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [SWDefaults() setInteger:i forKey:kScope]; [SWDefaults() synchronize]; [self refreshValues]; }]];
+        }
+        [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil]; return;
+    }
     if ([key isEqualToString:@"contacts"]) {
         SWContactPickerController *vc = [[SWContactPickerController alloc] init];
-        [self.navigationController pushViewController:vc animated:YES];
-        return;
+        [self.navigationController pushViewController:vc animated:YES]; return;
     }
-    if ([key isEqualToString:@"log"]) { SWShowDebugLog(self); return; }
     if ([key isEqualToString:@"kwmode"]) {
-        NSInteger m = swKeywordMode();
-        [SWDefaults() setInteger:(m == 1 ? 0 : 1) forKey:kKwMode]; [SWDefaults() synchronize]; [self refreshValues]; return;
+        [SWDefaults() setInteger:(swKeywordMode()==1?0:1) forKey:kKwMode]; [SWDefaults() synchronize]; [self refreshValues]; return;
     }
     if ([key isEqualToString:@"keywords"]) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:@"红包关键词" message:@"用 | 分隔多个关键词" preferredStyle:UIAlertControllerStyleAlert];
@@ -949,23 +1003,15 @@ static UIView *SWDCard(UIView *content) {
         [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [SWDefaults() setObject:(a.textFields.firstObject.text ?: @"") forKey:kTitleKW]; [SWDefaults() synchronize]; [self refreshValues]; }]];
         [self presentViewController:a animated:YES completion:nil]; return;
     }
-    if ([self isToggleKey:key]) {
-        BOOL newVal = !swBool(key, [self defaultForToggle:key]);
-        [SWDefaults() setBool:newVal forKey:key];
-        if ([key isEqualToString:kKeepAlive]) {
-            if (newVal) { if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) SWStartKeepAlive(); }
-            else SWStopKeepAlive();
-        }
-        [SWDefaults() synchronize]; [self refreshValues];
+    if ([key isEqualToString:@"log"]) { SWShowDebugLog(self); return; }
+    if ([key isEqualToString:@"about"]) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Swiftlet" message:@"静默自动领取利是\n版本 1.0.0\n配置与日志仅保存在本机。" preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil]; return;
     }
 }
 - (void)showLog { SWShowDebugLog(self); }
-- (void)showAbout {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Swiftlet" message:@"静默自动领取利是\n版本 1.0.0\n配置与日志仅保存在本机。" preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
+- (void)showAbout {} // handled by grid action
 @end
 
 #pragma mark - settings entry (hook WeChat settings)
