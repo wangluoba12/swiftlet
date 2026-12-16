@@ -400,16 +400,6 @@ static NSArray *SWLoadContacts(void) {
     return items;
 }
 
-static NSString *SWSenderSelectionSummary(void) {
-    NSString *raw = swStr(kSenderKW);
-    if (!raw.length) return @"全部";
-    NSMutableArray *parts = [NSMutableArray array];
-    for (NSString *x in [raw componentsSeparatedByString:@"|"]) {
-        NSString *t = [x stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (t.length) [parts addObject:t];
-    }
-    return parts.count ? [NSString stringWithFormat:@"已选 %lu 个", (unsigned long)parts.count] : @"全部";
-}
 
 @interface SWContactPickerController : UITableViewController
 @property (nonatomic, strong) NSArray *items;
