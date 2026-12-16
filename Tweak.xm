@@ -221,10 +221,18 @@ static void SWPerform(id wrap){
             if([logic respondsToSelector:setD]) ((void(*)(id,SEL,id))objc_msgSend)(logic,setD,data);
             SEL initSel=NSSelectorFromString(@"initWithData:");
             if([logic respondsToSelector:initSel]) logic=((id(*)(id,SEL,id))objc_msgSend)(logic,initSel,data);
+            // startLogic is the proven claim entry, but it shows the envelope
+            // view. Run it on the main thread so it never crashes, and let the
+            // view hook below suppress the UI.
             SEL start=NSSelectorFromString(@"startLogic");
             SWLog(@"logic=%@ responds startLogic=%d", NSStringFromClass([logic class]), (int)[logic respondsToSelector:start]);
-            if([logic respondsToSelector:start]) ((void(*)(id,SEL))objc_msgSend)(logic,start);
-            SWLog(@"request dispatched");
+            if([logic respondsToSelector:start]){
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    @try { ((void(*)(id,SEL))objc_msgSend)(logic,start); }
+                    @catch(NSException *e){ SWLog(@"startLogic ex %@", e.reason); }
+                });
+                SWLog(@"startLogic queued on main thread");
+            }
         }@catch(NSException *e){
             SWLog(@"auto exception %@ %@", NSStringFromClass([e class]), e.reason);
         }
@@ -475,26 +483,11 @@ static void SWPresentSettings(id fromVC) {
     %orig;
     if (!swOn() || !swAuto()) return;
 
-    // Simulate a real tap on the "open" button. A manual tap is proven to work,
-    // so sending the button's own TouchUpInside action runs the exact same,
-    // correct chain (state -> request -> claim).
-    static NSDate *lastAutoOpen = nil;
-    NSDate *now = [NSDate date];
-    if (lastAutoOpen && [now timeIntervalSinceDate:lastAutoOpen] < 1.0) return;
-    lastAutoOpen = now;
-
-    @try {
-        UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
-        if (!btn) {
-            SWLog(@"auto: openRedEnvelopesButton not found");
-            return;
-        }
-        SWLog(@"auto: simulating tap on %@", NSStringFromClass([btn class]));
-        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
-    } @catch (NSException *e) {
-        SWLog(@"auto: tap exception %@", e);
-    }
-}
+    // Silent mode: swallow the refresh so the envelope view never renders.
+    if (swOn() && swAuto()) {
+        SWLog(@"refresh swallowed (silent)");
+        return;
+    }}
 
 %end
 
