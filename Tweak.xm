@@ -13,6 +13,7 @@
 #import <objc/message.h>
 #import <stdarg.h>
 #import <mach-o/dyld.h>
+#include "SWMessageFilter.h"
 
 #pragma mark - configuration (NSUserDefaults, suite)
 
@@ -60,7 +61,10 @@ static NSMutableArray *SWLogs(void) {
 }
 
 static NSString *SWLogText(void) {
-    return [SWLogs() componentsJoinedByString:@"\n"];
+    NSMutableArray *logs = SWLogs();
+    @synchronized(logs) {
+        return [logs componentsJoinedByString:@"\n"];
+    }
 }
 
 void SWLog(NSString *fmt, ...) {
@@ -94,47 +98,27 @@ static NSString *SWContent(id wrap){
     }
     return nil;
 }
-static NSString *SWSource(id wrap){
-    for(NSString *k in @[@"m_nsMsgSource",@"msgSource"]){
-        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
-    }
-    return nil;
-}
 static NSString *SWSender(id wrap){
     for(NSString *k in @[@"m_nsFromUsr",@"m_nsFromUsrName",@"fromUsr"]){
         @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
     }
     return @"";
 }
-static NSString *SWPushBody(id wrap){
-    for(NSString *k in @[@"m_nsPushBody",@"pushBody",@"m_nsDes"]){
-        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
-    }
-    return nil;
-}
-static NSString *SWNativeURL(id wrap){
-    for(NSString *k in @[@"m_nsUrl",@"m_nativeUrl",@"nativeUrl",@"url"]){
-        @try{ id v=[wrap valueForKey:k]; if([v isKindOfClass:NSString.class]) return v; }@catch(__unused NSException *e){}
-    }
-    return nil;
+// KVC boxes WeChat's scalar message type. Unknown types must not trigger actions.
+static long long SWMessageType(id wrap){
+    @try {
+        id value = [wrap valueForKey:@"m_uiMessageType"];
+        if ([value isKindOfClass:NSNumber.class]) return [value longLongValue];
+    } @catch (__unused NSException *e) {}
+    return -1;
 }
 
-// Lucky-money app messages carry "weixin://weixinhongbao" (seen in ref dylib),
-// or a redenv system node. Strict enough to avoid ordinary links.
+// Conservative filter for the observed incoming message shape; other message
+// types are deliberately left to WeChat until their structure is established.
 static BOOL SWIsTargetMessage(id wrap){
-    if(!wrap) return NO;
-    NSString *content=SWContent(wrap) ?: @"";
-    NSString *source=SWSource(wrap) ?: @"";
-    NSString *url=SWNativeURL(wrap) ?: @"";
-    if([content rangeOfString:@"weixin://weixinhongbao"].location!=NSNotFound) return YES;
-    if([url rangeOfString:@"weixinhongbao"].location!=NSNotFound) return YES;
-    if([source rangeOfString:@"redenv"].location!=NSNotFound) return YES;
-    if([content rangeOfString:@"<redenv"].location!=NSNotFound) return YES;
-    // relaxed: any mention of lucky-money keywords in push body or content
-    NSString *push=SWPushBody(wrap) ?: @"";
-    if([push rangeOfString:@"红包"].location!=NSNotFound) return YES;
-    if([content rangeOfString:@"红包"].location!=NSNotFound) return YES;
-    return NO;
+    if (!wrap) return NO;
+    NSString *content = SWContent(wrap);
+    return sw_message_is_observed_candidate(SWMessageType(wrap), content.UTF8String) != 0;
 }
 
 #pragma mark - the action
@@ -160,7 +144,7 @@ static id SWService(NSString *name){
 
 static void SWPerform(id wrap){
     if(!swOn() || !swAuto()) return;
-    SWLog(@"hit message: content=%@ sender=%@", SWContent(wrap) ?: @"", SWSender(wrap) ?: @"");
+    SWLog(@"candidate incoming message");
     NSString *content=SWContent(wrap) ?: @"";
     NSString *sender=SWSender(wrap) ?: @"";
     if(SWHitAny(content, swStr(kTitleKW))) return;
@@ -183,8 +167,6 @@ static void SWPerform(id wrap){
             NSInteger msgType=49;
             @try{ id t=[wrap valueForKey:@"m_uiMessageType"]; if(t) msgType=[t integerValue]; }@catch(__unused NSException *e){}
             SWLog(@"fields nativeUrl=%@ sendId=%@ msgType=%ld", nativeUrl?[@"..." stringByAppendingString:[nativeUrl substringFromIndex:MAX(0,(NSInteger)nativeUrl.length-40)]]:@"nil", sendId?:@"nil",(long)msgType);
-
-            // 2. build the control data exactly like the reference
             Class DC=NSClassFromString(@"WCRedEnvelopesControlData");
             if(!DC){ SWLog(@"WCRedEnvelopesControlData class missing"); return; }
             id data=[[DC alloc] init];
@@ -440,57 +422,39 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)AsyncOnPreAddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
-    SWLog(@"AsyncOnPreAddMsg msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
+    SWLog(@"AsyncOnPreAddMsg msgType=%lld", SWMessageType(wrap));
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
 - (void)AddMsg:(id)arg1 MsgWrap:(id)wrap {
     %orig;
-    SWLog(@"AddMsg msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
+    SWLog(@"AddMsg msgType=%lld", SWMessageType(wrap));
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
 - (void)onNewSyncNotAddDBMessage:(id)wrap {
     %orig;
-    SWLog(@"onNewSyncNotAddDBMessage msgType=%ld content=%@", (long)[wrap performSelector:@selector(m_uiMessageType)], SWContent(wrap) ?: @"");
+    SWLog(@"onNewSyncNotAddDBMessage msgType=%lld", SWMessageType(wrap));
     if(SWIsTargetMessage(wrap)) SWPerform(wrap);
 }
 
 %end
 
-// PKC's real trigger: the receive home view refreshes its data, and the open
-// action is invoked on its delegate. Hook that refresh and do the same.
+// The claim action lives on the envelope button. Tapping it runs WeChat's own
+// complete request chain. This is the path proven to actually collect.
 %hook WCRedEnvelopesReceiveHomeView
-
-- (void)didMoveToWindow {
-    %orig;
-    if (swOn() && swAuto()) {
-        UIView *v = (UIView *)self;
-        v.hidden = YES;
-        v.alpha = 0;
-        SWLog(@"home view hidden");
-    }
-}
 
 - (void)refreshViewWithData:(id)data {
     %orig;
     if (!swOn() || !swAuto()) return;
-
-    // Simulate a real tap on the "open" button. A manual tap is proven to work,
-    // so sending the button's own TouchUpInside action runs the exact same,
-    // correct chain (state -> request -> claim).
     static NSDate *lastAutoOpen = nil;
     NSDate *now = [NSDate date];
     if (lastAutoOpen && [now timeIntervalSinceDate:lastAutoOpen] < 1.0) return;
     lastAutoOpen = now;
-
     @try {
         UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
-        if (!btn) {
-            SWLog(@"auto: openRedEnvelopesButton not found");
-            return;
-        }
-        SWLog(@"auto: simulating tap on %@", NSStringFromClass([btn class]));
+        if (!btn) { SWLog(@"auto: open button not found"); return; }
+        SWLog(@"auto: simulating tap");
         [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
     } @catch (NSException *e) {
         SWLog(@"auto: tap exception %@", e);
