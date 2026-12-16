@@ -516,23 +516,24 @@ static void SWPresentSettings(id fromVC) {
             else if (base) st = [base valueForKey:@"hbStatus"];
             int hbStatus = st ? [st intValue] : -1;
             SWLog(@"CAP home hbStatus=%d", hbStatus);
-            if (hbStatus >= 6 && hbStatus <= 9) {
-                SEL onOpen = NSSelectorFromString(@"OnOpenRedEnvelopes");
-                if ([self respondsToSelector:onOpen]) {
-                    ((void (*)(id, SEL))objc_msgSend)(self, onOpen);
-                    SWLog(@"CAP OnOpenRedEnvelopes called");
+            // The observed 8.0.81 flow refreshes at hbStatus=2 before the page is
+            // visible; the old proven path tapped at this point. Do not gate on
+            // the PKC 6..9 branch, otherwise the claim never fires.
+            SEL onOpen = NSSelectorFromString(@"OnOpenRedEnvelopes");
+            if ([self respondsToSelector:onOpen]) {
+                ((void (*)(id, SEL))objc_msgSend)(self, onOpen);
+                SWLog(@"CAP OnOpenRedEnvelopes called");
+            } else {
+                UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
+                if (btn) {
+                    [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    SWLog(@"CAP fallback tap");
                 } else {
-                    UIButton *btn = [self valueForKey:@"openRedEnvelopesButton"];
-                    if (btn) {
-                        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
-                        SWLog(@"CAP fallback tap");
-                    } else {
-                        SWLog(@"CAP open action unavailable");
-                    }
+                    SWLog(@"CAP open action unavailable");
                 }
-                SEL rm = NSSelectorFromString(@"removeView");
-                if ([self respondsToSelector:rm]) ((void (*)(id, SEL))objc_msgSend)(self, rm);
             }
+            SEL rm = NSSelectorFromString(@"removeView");
+            if ([self respondsToSelector:rm]) ((void (*)(id, SEL))objc_msgSend)(self, rm);
         } @catch (NSException *e) {
             SWLog(@"CAP home refresh exception %@", e.reason);
         }
