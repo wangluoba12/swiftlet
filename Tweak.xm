@@ -146,7 +146,7 @@ static BOOL SWAutoClaiming(void) {
     return now < __atomic_load_n(&SWAutoClaimUntil, __ATOMIC_SEQ_CST);
 }
 static void SWMarkAutoClaiming(void) {
-    int64_t end = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000) + 2500;
+    int64_t end = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000) + 15000;
     __atomic_store_n(&SWAutoClaimUntil, end, __ATOMIC_SEQ_CST);
 }
 
@@ -439,7 +439,7 @@ static void SWPerform(id wrap){
     if(swBool(kNoConcurrent, NO)) {
         int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
         if(now < SWBusyUntil) return;
-        SWBusyUntil = now + 2500;
+        SWBusyUntil = now + 15000;
     }
 
     void (^fire)(void) = ^{
