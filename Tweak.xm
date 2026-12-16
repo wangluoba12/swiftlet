@@ -566,6 +566,14 @@ static void SWPresentSettings(id fromVC) {
     %orig;
 }
 
+// 关键：抓 CMDID=3 的响应，确认 timingIdentifier 是不是服务器下发的
+- (void)OnWCToHongbaoCommonResponse:(id)response Request:(id)request {
+    SWLog(@"[CAPTURE] === OnWCToHongbaoCommonResponse ===");
+    SWDumpObject(@"[CAPTURE] resp", response);
+    SWDumpObject(@"[CAPTURE] assocReq", request);
+    %orig;
+}
+
 %end
 
 // 抓 nil 参数类型不确定的问题：用泛型 hook 所有参数
