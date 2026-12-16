@@ -39,6 +39,7 @@ static NSString * const kForward     = @"swiftlet_forward";
 static NSString * const kVoice       = @"swiftlet_voice";
 static NSString * const kClaimCount  = @"swiftlet_claim_count";
 static NSString * const kClaimTotal  = @"swiftlet_claim_total";
+static NSString * const kLastElapsed = @"swiftlet_last_elapsed";
 
 static NSUserDefaults *SWDefaults(void) {
     static NSUserDefaults *d = nil;
@@ -49,7 +50,7 @@ static NSUserDefaults *SWDefaults(void) {
             kScope:@1, kTitleFilter:@YES, kSenderFilter:@YES,
             kNoPrivate:@NO, kNoSelf:@NO, kNoConcurrent:@NO,
             kReplyAfter:@NO, kPopup:@NO, kAI:@NO, kForward:@NO, kVoice:@NO,
-            kClaimCount:@0, kClaimTotal:@0.0}];
+            kClaimCount:@0, kClaimTotal:@0.0, kLastElapsed:@0.0}];
     });
     return d;
 }
@@ -211,6 +212,26 @@ static id SWService(NSString *name){
             return [center performSelector:NSSelectorFromString(@"getService:") withObject:NSClassFromString(name)];
     }@catch(__unused NSException *e){}
     return nil;
+}
+
+static double SWClaimStartedAt = 0.0;
+static UIBackgroundTaskIdentifier SWBgTask = UIBackgroundTaskInvalid;
+
+static void SWBeginBackgroundTask(void) {
+    if (SWBgTask != UIBackgroundTaskInvalid) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return;
+    SWBgTask = [app beginBackgroundTaskWithExpirationHandler:^{
+        if (SWBgTask != UIBackgroundTaskInvalid) {
+            [[UIApplication sharedApplication] endBackgroundTask:SWBgTask];
+            SWBgTask = UIBackgroundTaskInvalid;
+        }
+    }];
+}
+static void SWEndBackgroundTask(void) {
+    if (SWBgTask == UIBackgroundTaskInvalid) return;
+    [[UIApplication sharedApplication] endBackgroundTask:SWBgTask];
+    SWBgTask = UIBackgroundTaskInvalid;
 }
 
 static NSString *SWKVCString(id obj, NSArray *keys) {
@@ -481,8 +502,12 @@ static void SWPerform(id wrap){
         }
     };
 
-    if(swMode()==1){ fire(); }
-    else{
+    SWClaimStartedAt = CFAbsoluteTimeGetCurrent();
+    SWBeginBackgroundTask();
+    SWLog(@"CAP timer start appState=%ld", (long)[UIApplication sharedApplication].applicationState);
+    if(swMode()==1){
+        dispatch_async(dispatch_get_main_queue(), fire);
+    } else {
         double d=swDelay(); if(d<0) d=0; if(d>60) d=60;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(d*NSEC_PER_SEC)), dispatch_get_main_queue(), fire);
     }
@@ -677,8 +702,9 @@ static void SWShowDebugLog(id fromVC);
     } else {
         NSInteger count = [[SWDefaults() objectForKey:kClaimCount] integerValue];
         double total = [[SWDefaults() objectForKey:kClaimTotal] doubleValue];
+        double lastElapsed = [[SWDefaults() objectForKey:kLastElapsed] doubleValue];
         cell.textLabel.text = @"领利是日志";
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"已领 %ld 次，累计 %.2f 元", (long)count, total];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"已领 %ld 次，累计 %.2f 元 · 上次 %.3f 秒", (long)count, total, lastElapsed];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     }
@@ -926,8 +952,17 @@ static void SWPresentSettings(id fromVC) {
 }
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
-    SWLog(@"CAP OnOpenRed result err=%@ keys=%@ status=%@",
-          err ? @"yes" : @"none", SWSafeKeys(req), SWSafeField(req, @"hbStatus"));
+    double elapsed = 0.0;
+    if (SWClaimStartedAt > 0.0) {
+        elapsed = CFAbsoluteTimeGetCurrent() - SWClaimStartedAt;
+        if (elapsed < 0) elapsed = 0;
+        SWClaimStartedAt = 0.0;
+        [SWDefaults() setDouble:elapsed forKey:kLastElapsed];
+        [SWDefaults() synchronize];
+    }
+    SWEndBackgroundTask();
+    SWLog(@"CAP OnOpenRed result err=%@ keys=%@ status=%@ elapsed=%.3fs",
+          err ? @"yes" : @"none", SWSafeKeys(req), SWSafeField(req, @"hbStatus"), elapsed);
     if (!err && swOn() && swAuto()) {
         @try {
             double add = 0.0;
@@ -947,7 +982,7 @@ static void SWPresentSettings(id fromVC) {
                     UIViewController *top = win.rootViewController;
                     while (top.presentedViewController) top = top.presentedViewController;
                     if (!top) return;
-                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已领取利是" message:[NSString stringWithFormat:@"到账 %.2f 元", add] preferredStyle:UIAlertControllerStyleAlert];
+                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已领取利是" message:[NSString stringWithFormat:@"到账 %.2f 元 · 耗时 %.3f 秒", add, elapsed] preferredStyle:UIAlertControllerStyleAlert];
                     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
                     [top presentViewController:alert animated:YES completion:nil];
                 });
