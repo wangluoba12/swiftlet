@@ -10,6 +10,7 @@
 
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdarg.h>
@@ -40,6 +41,7 @@ static NSString * const kVoice       = @"swiftlet_voice";
 static NSString * const kClaimCount  = @"swiftlet_claim_count";
 static NSString * const kClaimTotal  = @"swiftlet_claim_total";
 static NSString * const kLastElapsed = @"swiftlet_last_elapsed";
+static NSString * const kKeepAlive = @"swiftlet_keep_alive";
 
 static NSUserDefaults *SWDefaults(void) {
     static NSUserDefaults *d = nil;
@@ -50,7 +52,7 @@ static NSUserDefaults *SWDefaults(void) {
             kScope:@1, kTitleFilter:@YES, kSenderFilter:@YES,
             kNoPrivate:@NO, kNoSelf:@NO, kNoConcurrent:@NO,
             kReplyAfter:@NO, kPopup:@NO, kAI:@NO, kForward:@NO, kVoice:@NO,
-            kClaimCount:@0, kClaimTotal:@0.0, kLastElapsed:@0.0}];
+            kClaimCount:@0, kClaimTotal:@0.0, kLastElapsed:@0.0, kKeepAlive:@NO}];
     });
     return d;
 }
@@ -232,6 +234,46 @@ static void SWEndBackgroundTask(void) {
     if (SWBgTask == UIBackgroundTaskInvalid) return;
     [[UIApplication sharedApplication] endBackgroundTask:SWBgTask];
     SWBgTask = UIBackgroundTaskInvalid;
+}
+
+static AVAudioPlayer *SWKeepAlivePlayer = nil;
+static NSData *SWSilentWAVData(void) {
+    static NSData *d = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint32_t chunkSize = 36 + 8000, sr = 8000, dataSize = 8000, byteRate = 8000, fmtSize = 16;
+        uint16_t fmt = 1, channels = 1, align = 1, bits = 8;
+        NSMutableData *m = [NSMutableData data];
+        [m appendBytes:"RIFF" length:4]; [m appendBytes:&chunkSize length:4];
+        [m appendBytes:"WAVEfmt " length:8]; [m appendBytes:&fmtSize length:4];
+        [m appendBytes:&fmt length:2]; [m appendBytes:&channels length:2];
+        [m appendBytes:&sr length:4]; [m appendBytes:&byteRate length:4];
+        [m appendBytes:&align length:2]; [m appendBytes:&bits length:2];
+        [m appendBytes:"data" length:4]; [m appendBytes:&dataSize length:4];
+        uint8_t silence[8000]; memset(silence, 0x80, sizeof(silence));
+        [m appendBytes:silence length:sizeof(silence)];
+        d = m.copy;
+    });
+    return d;
+}
+static void SWStartKeepAlive(void) {
+    if (SWKeepAlivePlayer && SWKeepAlivePlayer.isPlaying) return;
+    @try {
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+        [session setActive:YES error:nil];
+        NSError *err = nil;
+        SWKeepAlivePlayer = [[AVAudioPlayer alloc] initWithData:SWSilentWAVData() error:&err];
+        if (!SWKeepAlivePlayer) { SWLog(@"CAP keepalive player failed %@", err); return; }
+        SWKeepAlivePlayer.numberOfLoops = -1;
+        SWKeepAlivePlayer.volume = 0.01f;
+        [SWKeepAlivePlayer prepareToPlay];
+        [SWKeepAlivePlayer play];
+        SWLog(@"CAP keepalive audio started");
+    } @catch (NSException *e) { SWLog(@"CAP keepalive exception %@", e.reason); }
+}
+static void SWStopKeepAlive(void) {
+    @try { if (SWKeepAlivePlayer) [SWKeepAlivePlayer stop]; SWKeepAlivePlayer = nil; } @catch (NSException *e) {}
 }
 
 static NSString *SWKVCString(id obj, NSArray *keys) {
@@ -505,6 +547,9 @@ static void SWPerform(id wrap){
     SWClaimStartedAt = CFAbsoluteTimeGetCurrent();
     SWBeginBackgroundTask();
     SWLog(@"CAP timer start appState=%ld", (long)[UIApplication sharedApplication].applicationState);
+    if (swBool(kKeepAlive, NO) && [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        SWStartKeepAlive();
+    }
     double d = swDelay(); if (d < 0) d = 0; if (d > 60) d = 60;
     if (d <= 0 || swMode() == 1) {
         if ([NSThread isMainThread]) {
@@ -605,7 +650,7 @@ static void SWShowDebugLog(id fromVC);
     if (section == 0) return 3;
     if (section == 1) return 2;
     if (section == 2) return 4;
-    if (section == 3) return 3;
+    if (section == 3) return 4;
     if (section == 4) return 5;
     return 1;
 }
@@ -688,6 +733,9 @@ static void SWShowDebugLog(id fromVC);
     } else if (sec == 3 && row == 2) {
         cell.textLabel.text = @"不同时领利是"; cell.detailTextLabel.text = @"同一时间只处理一个红包";
         cell.accessoryView = [self makeSwitch:kNoConcurrent on:swBool(kNoConcurrent, NO)];
+    } else if (sec == 3 && row == 3) {
+        cell.textLabel.text = @"后台保活"; cell.detailTextLabel.text = @"静音音频维持后台执行（需后台音频权限）";
+        cell.accessoryView = [self makeSwitch:kKeepAlive on:swBool(kKeepAlive, NO)];
     } else if (sec == 4 && row == 0) {
         cell.textLabel.text = @"领后回复"; cell.detailTextLabel.text = @"领取成功后自动回复";
         cell.accessoryView = [self makeSwitch:kReplyAfter on:swBool(kReplyAfter, NO)];
@@ -720,6 +768,11 @@ static void SWShowDebugLog(id fromVC);
     if (!key.length) return;
     [SWDefaults() setBool:sw.on forKey:key];
     if ([key isEqualToString:kOn]) [SWDefaults() setBool:sw.on forKey:kAuto];
+    if ([key isEqualToString:kKeepAlive]) {
+        if (sw.on) {
+            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) SWStartKeepAlive();
+        } else SWStopKeepAlive();
+    }
     [SWDefaults() synchronize];
     [self.tableView reloadData];
 }
@@ -1025,4 +1078,10 @@ static void SWPresentSettings(id fromVC) {
 
 %ctor {
     NSLog(@"[swiftlet] loaded"); SWLog(@"tweak loaded");
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
+        if (swBool(kKeepAlive, NO)) SWStartKeepAlive();
+    }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
+        SWStopKeepAlive();
+    }];
 }

@@ -4,7 +4,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = swiftlet
 swiftlet_FILES = Tweak.xm
-swiftlet_FRAMEWORKS = UIKit Foundation
+swiftlet_FRAMEWORKS = UIKit Foundation AVFoundation
 swiftlet_LDFLAGS = -lsubstrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
