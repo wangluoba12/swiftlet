@@ -8,6 +8,8 @@
 //  All of our own symbols are neutrally named; the only WeChat class/selector
 //  names below are the real ones that must be referenced so the hooks bind.
 
+#import <objc/runtime.h>
+#import <objc/message.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <stdarg.h>
