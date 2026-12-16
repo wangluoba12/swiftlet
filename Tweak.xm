@@ -545,8 +545,7 @@ static void SWPerform(id wrap){
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.contentView.frame = CGRectInset(self.bounds, 12, 4);
-    CGRect b = self.contentView.bounds;
+    CGRect b = self.bounds;
     CGFloat right = self.accessoryView ? 108.0 : (self.accessoryType == UITableViewCellAccessoryDisclosureIndicator ? 38.0 : 16.0);
     CGFloat w = MAX(40.0, b.size.width - 62.0 - right);
     self.iconLabel.frame = CGRectMake(14, (b.size.height - 36.0)/2.0, 36, 36);
@@ -597,7 +596,8 @@ static void SWShowDebugLog(id fromVC);
 - (void)setupHeader {
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 174)];
     CAGradientLayer *grad = [CAGradientLayer layer];
-    grad.frame = CGRectMake(0, 8, header.bounds.size.width - 24, 148);
+    CGFloat hw = MAX(1.0, header.bounds.size.width - 24.0);
+    grad.frame = CGRectMake(12, 8, hw, 148);
     grad.colors = @[(id)[UIColor colorWithRed:1.0 green:0.38 blue:0.28 alpha:1].CGColor,
                     (id)[UIColor colorWithRed:1.0 green:0.68 blue:0.24 alpha:1].CGColor];
     grad.startPoint = CGPointMake(0, 0);
