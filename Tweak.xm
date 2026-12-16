@@ -186,11 +186,10 @@ static void SWPerform(id wrap){
         @try{
             // 1. pull the request fields out of the message (same keys the reference uses)
             id payItem=nil; @try{ payItem=[wrap valueForKey:@"m_oWCPayInfoItem"]; }@catch(__unused NSException *e){}
-            NSString *nativeUrl=nil,*sendId=nil,*channelId=nil;
+            NSString *nativeUrl=nil,*sendId=nil;
             @try{
                 nativeUrl=[payItem valueForKey:@"m_c2cNativeUrl"];
                 sendId=[payItem valueForKey:@"m_nsPayMsgID"];
-                channelId=[payItem valueForKey:@"m_c2cNativeUrl"];
             }@catch(__unused NSException *e){}
             // sendId is the paymsgid query arg inside nativeUrl; parse it as fallback
             if(!sendId && nativeUrl){
