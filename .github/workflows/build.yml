@@ -11,25 +11,37 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
-      - name: Build in Theos container
-        run: docker build -t swiftlet-build . 2>&1 | tee docker.log
-
-      - name: Extract deb
+      - name: Install dependencies
         run: |
-          CID=$(docker create swiftlet-build)
-          mkdir -p out
-          docker cp "$CID:/src/packages/." out/ || docker cp "$CID:/src/.theos/packages/." out/ || true
-          docker rm "$CID"
-          find out -type f
-
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld libc++-dev libc++abi-dev make git curl perl python3 zip dpkg fakeroot ca-certificates xz-utils
+      - name: Install Theos and iPhoneOS SDK
+        run: |
+          sudo mkdir -p /opt/theos/sdks /opt/theos/toolchain/linux/iphone/bin
+          sudo curl -L -o /tmp/sdk.tar.xz https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS14.5.sdk.tar.xz
+          sudo tar -xJf /tmp/sdk.tar.xz -C /opt/theos/sdks
+          sudo git clone --recursive --depth 1 https://github.com/theos/theos.git /tmp/theos-src
+          sudo cp -r /tmp/theos-src/. /opt/theos/
+          sudo curl -L -o /usr/local/bin/dm.pl https://raw.githubusercontent.com/theos/dm.pl/master/dm.pl
+          sudo chmod +x /usr/local/bin/dm.pl
+          sudo curl -sL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /usr/local/bin/ldid
+          sudo chmod +x /usr/local/bin/ldid
+          sudo ln -sf /usr/bin/clang /opt/theos/toolchain/linux/iphone/bin/clang
+          printf '#!/bin/sh\nexec /usr/bin/clang++ -fuse-ld=lld "$@"\n' | sudo tee /opt/theos/toolchain/linux/iphone/bin/clang++ >/dev/null
+          sudo chmod +x /opt/theos/toolchain/linux/iphone/bin/clang++
+      - name: Build package
+        env:
+          THEOS: /opt/theos
+        run: |
+          make package 2>&1 | tee docker.log
       - name: Upload deb
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: swiftlet-deb
-          path: out/*.deb
-
+          path: |
+            packages/*.deb
+            .theos/packages/*.deb
       - name: Upload log on fail
         if: failure()
         uses: actions/upload-artifact@v4
