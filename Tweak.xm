@@ -67,6 +67,36 @@ static NSString *SWLogText(void) {
     }
 }
 
+// 抓包辅助：把对象的所有字段打进日志（description 通常只有地址，看不到内容）
+static void SWDumpObject(NSString *tag, id obj) {
+    if (!obj) { SWLog(@"%@ = nil", tag); return; }
+    SWLog(@"%@ class=%@", tag, NSStringFromClass([obj class])));
+    if ([obj isKindOfClass:NSDictionary.class]) {
+        for (id k in (NSDictionary *)obj) {
+            NSString *v = [NSString stringWithFormat:@"%@", [(NSDictionary *)obj objectForKey:k]];
+            if (v.length > 300) v = [v substringToIndex:300];
+            SWLog(@"%@[%@] = %@", tag, k, v);
+        }
+        return;
+    }
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList([obj class], &count);
+    for (unsigned int i = 0; i < count && i < 80; i++) {
+        const char *name = ivar_getName(ivars[i]);
+        const char *type = ivar_getTypeEncoding(ivars[i]);
+        if (!name || !type || type[0] != '@') continue;   // 只读对象类型，避免误读标量
+        @try {
+            id val = object_getIvar(obj, ivars[i]);
+            NSString *vs = val ? [NSString stringWithFormat:@"%@", val] : @"nil";
+            if (vs.length > 300) vs = [vs substringToIndex:300];
+            SWLog(@"%@.%s = %@", tag, name, vs);
+        } @catch (NSException *e) {
+            SWLog(@"%@.%s <unreadable>", tag, name);
+        }
+    }
+    if (ivars) free(ivars);
+}
+
 void SWLog(NSString *fmt, ...) {
     if (!swOn()) return;
     va_list ap;
@@ -510,7 +540,9 @@ static void SWPresentSettings(id fromVC) {
 
 - (void)OnOpenRedEnvelopesRequest:(id)req Error:(id)err {
     %orig;
-    SWLog(@"[CAPTURE] OnOpenRedEnvelopesRequest req=%@ err=%@", req, err);
+    SWLog(@"[CAPTURE] OnOpenRedEnvelopesRequest callback");
+    SWDumpObject(@"[CAPTURE] cb.req", req);
+    SWLog(@"[CAPTURE] cb.err=%@", err);
 }
 
 %end
@@ -520,9 +552,10 @@ static void SWPresentSettings(id fromVC) {
 %hook WCRedEnvelopesLogicMgr
 
 - (id)GetHongbaoBusinessRequest:(id)req CMDID:(unsigned int)cmdid OutputType:(unsigned int)outType {
-    SWLog(@"[CAPTURE] GetHongbaoBusinessRequest CMDID=%u outType=%u req=%@", cmdid, outType, req);
+    SWLog(@"[CAPTURE] GetHongbaoBusinessRequest CMDID=%u outType=%u", cmdid, outType);
+    SWDumpObject(@"[CAPTURE] req", req);
     id r = %orig;
-    SWLog(@"[CAPTURE]   -> request=%@", r);
+    SWDumpObject(@"[CAPTURE] result", r);
     return r;
 }
 
